@@ -216,6 +216,8 @@ namespace SqlSense.Core.Analysis
                 // The (possibly qualified) name being typed is not yet a table in scope.
                 var typingFrom = lastIdx + 1;
                 ctx.TablesInScope.RemoveAll(r => r.TokenIndex >= typingFrom && r.TokenIndex <= caretSigIndex);
+                // Tables of a subquery the caret isn't in: "SELECT | FROM a WHERE x IN (SELECT x FROM b)" offers only a.
+                StatementAnalysis.RemoveHiddenRefs(allSig, stmt.Start, ctx.TablesInScope, caretSigIndex);
                 Resolve(ctx.TablesInScope, ctes, ctx.LocalTables, schema);
             }
             ctx.Variables = StatementAnalysis.CollectVariables(allSig, caretSigIndex);

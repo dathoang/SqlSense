@@ -290,6 +290,36 @@ namespace SqlSense.Core.Tests
             Assert.Equal("c.CustomerID,\n       c.Name,\n       c.Email", edit.NewText);
         }
 
+        [Theory]
+        [InlineData("SELECT | FROM dbo.Customers WHERE CustomerID NOT IN (SELECT CustomerID FROM sales.SalesOrderHeader)")]
+        [InlineData("SELECT * FROM dbo.Customers WHERE | NOT IN (SELECT CustomerID FROM sales.SalesOrderHeader)")]
+        [InlineData("SELECT * FROM dbo.Customers WHERE CustomerID NOT IN (SELECT CustomerID FROM sales.SalesOrderHeader) AND |")]
+        [InlineData("SELECT * FROM dbo.Customers WHERE EXISTS (SELECT 1 FROM sales.SalesOrderHeader o) ORDER BY |")]
+        public void Subquery_tables_are_not_in_scope_of_the_outer_query(string sql)
+        {
+            var r = Complete(sql);
+            Assert.Equal(new[] { "Customers" }, r.Context.TablesInScope.Select(t => t.Name));
+            Assert.Contains(r.Items, i => i.DisplayText == "Email");
+            Assert.DoesNotContain(r.Items, i => i.DisplayText == "OrderDate");
+        }
+
+        [Theory]
+        [InlineData("SELECT * FROM dbo.Customers c WHERE EXISTS (SELECT 1 FROM sales.SalesOrderHeader o WHERE o.CustomerID = c.CustomerID AND |)")]
+        [InlineData("SELECT * FROM dbo.Customers c WHERE c.CustomerID IN (SELECT | FROM sales.SalesOrderHeader o")]
+        public void Subquery_sees_its_own_and_outer_tables(string sql)
+        {
+            var names = Complete(sql).Context.TablesInScope.Select(t => t.Name).OrderBy(x => x);
+            Assert.Equal(new[] { "Customers", "SalesOrderHeader" }, names);
+        }
+
+        [Fact]
+        public void Star_does_not_expand_subquery_tables()
+        {
+            var sql = "SELECT * FROM dbo.Customers WHERE CustomerID NOT IN (SELECT CustomerID FROM sales.SalesOrderHeader)";
+            var edit = StarExpander.TryExpand(sql, "SELECT *".Length, TestSchema.Create(), "\n");
+            Assert.Equal("CustomerID,\n       Name,\n       Email", edit.NewText);
+        }
+
         [Fact]
         public void Count_star_is_not_expanded()
         {

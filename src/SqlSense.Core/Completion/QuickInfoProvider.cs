@@ -97,6 +97,7 @@ namespace SqlSense.Core.Completion
             var ctes = StatementAnalysis.CollectCtes(sig, stmt.Start, stmt.End);
             var locals = StatementAnalysis.CollectLocalTables(sig, k);
             var refs = StatementAnalysis.CollectTableRefs(sig, stmt.Start, stmt.End);
+            StatementAnalysis.RemoveHiddenRefs(sig, stmt.Start, refs, k);
             ContextAnalyzer.Resolve(refs, ctes, locals, schema);
 
             var len = tok.Text.Length;

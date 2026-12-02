@@ -231,6 +231,35 @@ namespace SqlSense.Core.Analysis
             return refs;
         }
 
+        /// <summary>
+        /// Drops the table sources that sig[position] can't see: those inside a subquery
+        /// ("(SELECT …" / "(WITH …") that doesn't enclose position. Sources of enclosing queries
+        /// stay (correlated subqueries see them); a derived table stays as its own "(" ref.
+        /// </summary>
+        public static void RemoveHiddenRefs(List<SqlToken> sig, int start, List<TableRef> refs, int position)
+        {
+            if (refs.Count == 0) return;
+            var visible = new HashSet<int>(SubqueryScopes(sig, start, position));
+            refs.RemoveAll(r =>
+            {
+                var scopes = SubqueryScopes(sig, start, r.TokenIndex);
+                return scopes.Count > 0 && !visible.Contains(scopes[scopes.Count - 1]);
+            });
+        }
+
+        /// <summary>Indexes of the subquery "(" that enclose sig[position], outermost first.</summary>
+        private static List<int> SubqueryScopes(List<SqlToken> sig, int start, int position)
+        {
+            var open = new List<int>();
+            for (var i = Math.Max(0, start); i < position && i < sig.Count; i++)
+            {
+                if (sig[i].Text == "(") open.Add(i);
+                else if (sig[i].Text == ")" && open.Count > 0) open.RemoveAt(open.Count - 1);
+            }
+            open.RemoveAll(o => o + 1 >= sig.Count || !(sig[o + 1].Is("SELECT") || sig[o + 1].Is("WITH")));
+            return open;
+        }
+
         private static bool IsStatementHead(List<SqlToken> sig, int start, int i)
         {
             if (i == start) return true;

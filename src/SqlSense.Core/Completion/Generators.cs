@@ -253,6 +253,7 @@ namespace SqlSense.Core.Completion
             var statements = StatementAnalysis.SplitStatements(all);
             var stmt = statements.LastOrDefault(s => s.Start <= idx);
             var refs = StatementAnalysis.CollectTableRefs(all, stmt.Start, stmt.End);
+            StatementAnalysis.RemoveHiddenRefs(all, stmt.Start, refs, idx);
             var ctes = StatementAnalysis.CollectCtes(all, stmt.Start, stmt.End);
             var locals = StatementAnalysis.CollectLocalTables(all, idx);
             ContextAnalyzer.Resolve(refs, ctes, locals, schema);
