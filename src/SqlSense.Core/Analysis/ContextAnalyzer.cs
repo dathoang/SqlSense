@@ -61,6 +61,9 @@ namespace SqlSense.Core.Analysis
         public List<string> Qualifier { get; set; } = new List<string>();
 
         public List<TableRef> TablesInScope { get; set; } = new List<TableRef>();
+
+        /// <summary>Every source of the statement, subqueries included (generated aliases stay unique in all of it).</summary>
+        public List<TableRef> StatementTables { get; set; } = new List<TableRef>();
         public List<VariableInfo> Variables { get; set; } = new List<VariableInfo>();
         public List<LocalTable> LocalTables { get; set; } = new List<LocalTable>();
         public List<LocalTable> Ctes { get; set; } = new List<LocalTable>();
@@ -216,6 +219,7 @@ namespace SqlSense.Core.Analysis
                 // The (possibly qualified) name being typed is not yet a table in scope.
                 var typingFrom = lastIdx + 1;
                 ctx.TablesInScope.RemoveAll(r => r.TokenIndex >= typingFrom && r.TokenIndex <= caretSigIndex);
+                ctx.StatementTables = new List<TableRef>(ctx.TablesInScope);
                 // Tables of a subquery the caret isn't in: "SELECT | FROM a WHERE x IN (SELECT x FROM b)" offers only a.
                 StatementAnalysis.RemoveHiddenRefs(allSig, stmt.Start, ctx.TablesInScope, caretSigIndex);
                 Resolve(ctx.TablesInScope, ctes, ctx.LocalTables, schema);
@@ -689,10 +693,15 @@ namespace SqlSense.Core.Analysis
         {
             foreach (var r in refs)
             {
-                if (r.Source == TableRefSource.Derived) continue;
+                if (r.Source == TableRefSource.Derived)
+                {
+                    r.Stars?.Expand(r.LocalColumns, s => Resolve(s, ctes, locals, schema));
+                    continue;
+                }
                 var cte = string.IsNullOrEmpty(r.Schema) ? ctes.FirstOrDefault(c => Eq(c.Name, r.Name)) : null;
                 if (cte != null)
                 {
+                    cte.Stars?.Expand(cte.Columns, s => Resolve(s, ctes, locals, schema));
                     r.Source = TableRefSource.Cte;
                     r.LocalColumns = cte.Columns;
                     continue;

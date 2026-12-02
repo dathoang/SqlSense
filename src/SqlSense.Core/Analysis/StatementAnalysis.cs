@@ -29,6 +29,9 @@ namespace SqlSense.Core.Analysis
         public List<string> LocalColumns { get; set; }
         public int TokenIndex { get; set; }
 
+        /// <summary>Derived table whose select list has "*" / "t.*": filled into <see cref="LocalColumns"/> by Resolve.</summary>
+        public StarColumns Stars { get; set; }
+
         /// <summary>The name a column should be qualified with: alias if any, otherwise the table name.</summary>
         public string Qualifier => string.IsNullOrEmpty(Alias) ? Name : Alias;
 
@@ -52,6 +55,39 @@ namespace SqlSense.Core.Analysis
 
         public string Name { get; }
         public List<string> Columns { get; }
+
+        /// <summary>CTE whose select list has "*" / "t.*": filled into <see cref="Columns"/> by Resolve.</summary>
+        public StarColumns Stars { get; set; }
+    }
+
+    /// <summary>
+    /// The "*" / "q.*" items of a derived table's or CTE's select list and the sources of that query, so their
+    /// columns can be inserted once the sources are resolved against the schema.
+    /// </summary>
+    public sealed class StarColumns
+    {
+        /// <summary>Insert position in the column list and qualifier (null for a bare "*").</summary>
+        public List<(int Index, string Qualifier)> Items { get; } = new List<(int, string)>();
+        public List<TableRef> Sources { get; set; } = new List<TableRef>();
+        public bool Expanded { get; private set; }
+
+        /// <summary>Inserts the sources' columns into <paramref name="columns"/>, once.</summary>
+        public void Expand(List<string> columns, Action<List<TableRef>> resolve)
+        {
+            if (Expanded) return;
+            Expanded = true; // before resolving: a recursive CTE's sources include the CTE itself
+            resolve(Sources);
+            for (var k = Items.Count - 1; k >= 0; k--)
+            {
+                var (index, qualifier) = Items[k];
+                var added = Sources
+                    .Where(r => !ReferenceEquals(r.LocalColumns, columns))
+                    .Where(r => qualifier == null || r.Matches(qualifier) || string.Equals(r.Name, qualifier, StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(r => r.ColumnNames)
+                    .ToList();
+                columns.InsertRange(Math.Min(index, columns.Count), added);
+            }
+        }
     }
 
     public sealed class VariableInfo
@@ -240,31 +276,68 @@ namespace SqlSense.Core.Analysis
         public static void RemoveHiddenRefs(List<SqlToken> sig, int start, List<TableRef> refs, int position)
         {
             if (refs.Count == 0) return;
-            var chain = SubqueryScopes(sig, start, position);
-            var visible = new HashSet<int> { -1 };
-            for (var i = 0; i < chain.Count; i++)
-            {
-                if (IsIsolatedScope(sig, start, chain[i])) visible.Remove(i == 0 ? -1 : chain[i - 1]);
-                visible.Add(chain[i]);
-            }
+            start = Math.Max(0, start);
+            var last = Math.Max(position, refs.Max(r => r.TokenIndex));
+            var scopes = new SubqueryScopeMap(sig, start, last);
+
+            // Scopes enclosing the position, innermost first.
+            var chain = new List<int>();
+            for (var s = scopes.ScopeAt(position); s >= 0; s = scopes.Parent(s)) chain.Add(s);
+            var visible = new HashSet<int>(chain) { -1 };
+            foreach (var open in chain)
+                if (IsIsolatedScope(sig, start, open, scopes)) visible.Remove(scopes.Parent(open));
             var enclosing = new HashSet<int>(chain);
-            refs.RemoveAll(r =>
+            refs.RemoveAll(r => enclosing.Contains(r.TokenIndex) || !visible.Contains(scopes.ScopeAt(r.TokenIndex)));
+        }
+
+        /// <summary>Innermost enclosing subquery "(" ("(SELECT" / "(WITH") of every token, computed in one pass.</summary>
+        private sealed class SubqueryScopeMap
+        {
+            private readonly int _start;
+            private readonly int[] _scope;
+            private readonly Dictionary<int, int> _parent = new Dictionary<int, int>();
+
+            public SubqueryScopeMap(List<SqlToken> sig, int start, int last)
             {
-                if (enclosing.Contains(r.TokenIndex)) return true;
-                var scopes = SubqueryScopes(sig, start, r.TokenIndex);
-                return !visible.Contains(scopes.Count > 0 ? scopes[scopes.Count - 1] : -1);
-            });
+                _start = start;
+                _scope = new int[Math.Max(0, last - start + 1)];
+                var stack = new Stack<int>(); // scope to restore when each "(" closes
+                var current = -1;
+                for (var i = start; i <= last; i++)
+                {
+                    _scope[i - start] = current;
+                    if (i >= sig.Count) continue;
+                    if (sig[i].Text == "(")
+                    {
+                        stack.Push(current);
+                        if (i + 1 < sig.Count && (sig[i + 1].Is("SELECT") || sig[i + 1].Is("WITH")))
+                        {
+                            _parent[i] = current;
+                            current = i;
+                        }
+                    }
+                    else if (sig[i].Text == ")" && stack.Count > 0)
+                    {
+                        current = stack.Pop();
+                    }
+                }
+            }
+
+            /// <summary>Scope of sig[index]: the subquery "(" holding it, or -1 for the statement level.</summary>
+            public int ScopeAt(int index) => index < _start || index - _start >= _scope.Length ? -1 : _scope[index - _start];
+
+            public int Parent(int open) => _parent.TryGetValue(open, out var p) ? p : -1;
         }
 
         /// <summary>A derived table after FROM/JOIN/USING/"FROM a," or a CTE body: can't see its parent query's sources.</summary>
-        private static bool IsIsolatedScope(List<SqlToken> sig, int start, int open)
+        private static bool IsIsolatedScope(List<SqlToken> sig, int start, int open, SubqueryScopeMap scopes)
         {
             if (open <= start) return false;
             var prev = sig[open - 1];
             if (prev.Is("FROM") || prev.Is("JOIN") || prev.Is("USING")) return true;
-            if (prev.Is("AS")) return sig[start].Is("WITH") && SubqueryScopes(sig, start, open).Count == 0;
+            if (prev.Is("AS")) return scopes.ScopeAt(open) == -1 && IsCteName(sig, start, open - 2);
             if (prev.Text != ",") return false;
-            // "FROM a, (SELECT …) b": the comma belongs to a FROM list, not a select list.
+            // "FROM a, (SELECT …) b" / "FROM a JOIN b ON … , (SELECT …) c": the comma belongs to a FROM list.
             var depth = 0;
             for (var i = open - 2; i >= start; i--)
             {
@@ -272,24 +345,28 @@ namespace SqlSense.Core.Analysis
                 if (t.Text == ")") { depth++; continue; }
                 if (t.Text == "(") { if (depth-- == 0) return false; continue; }
                 if (depth > 0 || !t.IsWord) continue;
-                if (t.Is("FROM")) return true;
-                if (t.Is("SELECT") || t.Is("WHERE") || t.Is("ON") || t.Is("BY") || t.Is("SET") || t.Is("VALUES")
+                if (t.Is("FROM") || t.Is("JOIN") || t.Is("APPLY")) return true;
+                if (t.Is("SELECT") || t.Is("WHERE") || t.Is("BY") || t.Is("SET") || t.Is("VALUES")
                     || t.Is("HAVING") || t.Is("INTO")) return false;
             }
             return false;
         }
 
-        /// <summary>Indexes of the subquery "(" that enclose sig[position], outermost first.</summary>
-        private static List<int> SubqueryScopes(List<SqlToken> sig, int start, int position)
+        /// <summary>sig[k] ends "WITH name [(cols)]" or ", name [(cols)]" (the part before a CTE's AS).</summary>
+        private static bool IsCteName(List<SqlToken> sig, int start, int k)
         {
-            var open = new List<int>();
-            for (var i = Math.Max(0, start); i < position && i < sig.Count; i++)
+            if (k < start) return false;
+            if (sig[k].Text == ")")
             {
-                if (sig[i].Text == "(") open.Add(i);
-                else if (sig[i].Text == ")" && open.Count > 0) open.RemoveAt(open.Count - 1);
+                var depth = 0;
+                for (; k >= start; k--)
+                {
+                    if (sig[k].Text == ")") depth++;
+                    else if (sig[k].Text == "(" && --depth == 0) break;
+                }
+                k--;
             }
-            open.RemoveAll(o => o + 1 >= sig.Count || !(sig[o + 1].Is("SELECT") || sig[o + 1].Is("WITH")));
-            return open;
+            return k - 1 >= start && sig[k].IsName && (sig[k - 1].Is("WITH") || sig[k - 1].Text == ",");
         }
 
         private static bool IsStatementHead(List<SqlToken> sig, int start, int i)
@@ -315,7 +392,9 @@ namespace SqlSense.Core.Analysis
                 if (close < 0 || close > end) return null;
                 r = new TableRef { Source = TableRefSource.Derived, Name = null, TokenIndex = j };
                 var sel = FindWordAtDepth(sig, j + 1, close - 1, "SELECT");
-                r.LocalColumns = sel >= 0 ? SelectListNames(sig, sel + 1, close - 1) : new List<string>();
+                var stars = new List<(int, string)>();
+                r.LocalColumns = sel >= 0 ? SelectListNames(sig, sel + 1, close - 1, stars) : new List<string>();
+                if (sel >= 0) r.Stars = BodyStars(sig, j, sel, close - 1, stars);
                 next = close + 1;
             }
             else if (t.IsName || t.Kind == TokenKind.Variable)
@@ -381,12 +460,15 @@ namespace SqlSense.Core.Analysis
                 if (i > end || sig[i].Text != "(") break;
                 var bodyClose = MatchingParen(sig, i);
                 var bodyEnd = bodyClose < 0 ? end : bodyClose - 1;
+                StarColumns stars = null;
                 if (cols == null)
                 {
                     var sel = FindWordAtDepth(sig, i + 1, bodyEnd, "SELECT");
-                    cols = sel >= 0 ? SelectListNames(sig, sel + 1, bodyEnd) : new List<string>();
+                    var items = new List<(int, string)>();
+                    cols = sel >= 0 ? SelectListNames(sig, sel + 1, bodyEnd, items) : new List<string>();
+                    if (sel >= 0) stars = BodyStars(sig, i, sel, bodyEnd, items);
                 }
-                ctes.Add(new LocalTable(name, cols));
+                ctes.Add(new LocalTable(name, cols) { Stars = stars });
                 if (bodyClose < 0) break;
                 i = bodyClose + 1;
                 if (i <= end && sig[i].Text == ",") i++;
@@ -458,7 +540,10 @@ namespace SqlSense.Core.Analysis
         }
 
         /// <summary>Output column names of a select list spanning sig[from..to] (stops at FROM/INTO at depth 0).</summary>
-        public static List<string> SelectListNames(List<SqlToken> sig, int from, int to)
+        public static List<string> SelectListNames(List<SqlToken> sig, int from, int to) => SelectListNames(sig, from, to, null);
+
+        /// <summary>As above; "*" / "q.*" items go to <paramref name="stars"/> with their position in the result.</summary>
+        private static List<string> SelectListNames(List<SqlToken> sig, int from, int to, List<(int, string)> stars)
         {
             var names = new List<string>();
             var i = from;
@@ -488,6 +573,7 @@ namespace SqlSense.Core.Analysis
                 {
                     var name = ItemName(sig, itemStart, i - 1);
                     if (name != null) names.Add(name);
+                    else if (stars != null && IsStarItem(sig, itemStart, i - 1, out var qualifier)) stars.Add((names.Count, qualifier));
                     itemStart = i + 1;
                     if (atEnd) break;
                 }
@@ -507,6 +593,41 @@ namespace SqlSense.Core.Analysis
                 return sig[e].Unquoted;
             }
             return null;
+        }
+
+        /// <summary>"*" (qualifier null) or "q.*" / "s.q.*" (qualifier q).</summary>
+        private static bool IsStarItem(List<SqlToken> sig, int s, int e, out string qualifier)
+        {
+            qualifier = null;
+            if (s > e || sig[e].Text != "*") return false;
+            if (s == e) return true;
+            if (e - 2 < s || sig[e - 1].Text != "." || !sig[e - 2].IsName) return false;
+            for (var k = e - 2; k > s; k -= 2)
+                if (sig[k - 1].Text != "." || k - 2 < s || !sig[k - 2].IsName) return false;
+            qualifier = sig[e - 2].Unquoted;
+            return true;
+        }
+
+        /// <summary>
+        /// Star items of the select list at sig[sel] in the query body opened at sig[open], with the sources of that
+        /// query level (first branch of a UNION), or null when the list has no star.
+        /// </summary>
+        private static StarColumns BodyStars(List<SqlToken> sig, int open, int sel, int bodyEnd, List<(int, string)> items)
+        {
+            if (items.Count == 0) return null;
+            var end = bodyEnd;
+            var depth = 0;
+            for (var k = sel + 1; k <= bodyEnd; k++)
+            {
+                if (sig[k].Text == "(") depth++;
+                else if (sig[k].Text == ")") depth--;
+                else if (depth == 0 && (sig[k].Is("UNION") || sig[k].Is("EXCEPT") || sig[k].Is("INTERSECT"))) { end = k - 1; break; }
+            }
+            var sources = CollectTableRefs(sig, sel, end);
+            RemoveHiddenRefs(sig, open, sources, sel + 1);
+            var stars = new StarColumns { Sources = sources };
+            stars.Items.AddRange(items);
+            return stars;
         }
 
         private static string Unquote(SqlToken t)

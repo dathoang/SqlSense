@@ -64,7 +64,7 @@ namespace SqlSense.Core.Completion
             if (ctx.Kind == ContextKind.AliasName && ctx.AliasTarget != null && !ctx.HasQualifier)
             {
                 // "FROM dbo.Customers AS |": the alias that picking the table would have added.
-                var taken = ctx.TablesInScope.Where(t => t.TokenIndex != ctx.AliasTargetTokenIndex).Select(t => t.Alias ?? t.Name);
+                var taken = ctx.StatementTables.Where(t => t.TokenIndex != ctx.AliasTargetTokenIndex).Select(t => t.Alias ?? t.Name);
                 var alias = AliasGenerator.Generate(ctx.AliasTarget, taken);
                 items.Add(new CompletionItem(alias, Quote(alias), CompletionItemKind.Alias, "alias for " + ctx.AliasTarget));
                 return new CompletionResult(ctx, Rank(items, FilterByPrefix ? ctx.Prefix : string.Empty));
@@ -315,7 +315,7 @@ namespace SqlSense.Core.Completion
 
             if (ctx.AllowsAlias && Options.AutoAlias)
             {
-                var alias = AliasGenerator.Generate(LastPart(display), ctx.TablesInScope.Select(t => t.Alias ?? t.Name));
+                var alias = AliasGenerator.Generate(LastPart(display), ctx.StatementTables.Select(t => t.Alias ?? t.Name));
                 var insertText = item.CaretOffset >= 0 ? item.InsertText : insert;
                 item.InsertText = insertText + (Options.AliasWithAs ? " " + Kw("AS") + " " : " ") + alias;
             }

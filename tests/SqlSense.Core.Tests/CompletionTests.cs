@@ -333,6 +333,48 @@ namespace SqlSense.Core.Tests
             Assert.Equal(new[] { "Customers", "SalesOrderHeader" }, names);
         }
 
+        [Theory]
+        [InlineData("SELECT * FROM (SELECT *, 1 AS rn FROM dbo.Customers) x WHERE |")]
+        [InlineData("SELECT * FROM (SELECT c.*, 1 AS rn FROM dbo.Customers c JOIN sales.SalesOrderHeader o ON 1 = 1) x WHERE |")]
+        [InlineData("WITH x AS (SELECT *, 1 AS rn FROM dbo.Customers) SELECT | FROM x")]
+        [InlineData("WITH x AS (SELECT *, 1 AS rn FROM dbo.Customers), y AS (SELECT * FROM x) SELECT | FROM y")]
+        public void Star_select_list_of_derived_table_or_cte_gives_its_columns(string sql)
+        {
+            var columns = Complete(sql).Context.TablesInScope.Single().ColumnNames.ToList();
+            Assert.Equal(new[] { "CustomerID", "Name", "Email", "rn" }, columns);
+        }
+
+        [Fact]
+        public void Recursive_cte_star_does_not_loop()
+        {
+            var r = Complete("WITH r AS (SELECT * FROM dbo.Customers UNION ALL SELECT * FROM r) SELECT | FROM r");
+            Assert.Equal(new[] { "CustomerID", "Name", "Email" }, r.Context.TablesInScope.Single().ColumnNames);
+        }
+
+        [Fact]
+        public void Star_expands_over_a_star_derived_table()
+        {
+            var sql = "SELECT * FROM (SELECT * FROM dbo.Customers) x";
+            var edit = StarExpander.TryExpand(sql, "SELECT *".Length, TestSchema.Create(), "\n");
+            Assert.Equal("CustomerID,\n       Name,\n       Email", edit.NewText);
+        }
+
+        [Theory]
+        [InlineData("SELECT * FROM dbo.Customers c JOIN sales.SalesOrderHeader o ON o.CustomerID = c.CustomerID, (SELECT | FROM dbo.ActiveCustomers) a")]
+        [InlineData("CREATE VIEW v AS WITH x AS (SELECT | FROM dbo.ActiveCustomers) SELECT * FROM x JOIN dbo.Customers c ON 1 = 1")]
+        public void More_isolated_query_bodies(string sql)
+        {
+            var names = Complete(sql).Context.TablesInScope.Select(t => t.Name).ToList();
+            Assert.Equal(new[] { "ActiveCustomers" }, names);
+        }
+
+        [Fact]
+        public void Generated_alias_is_unique_in_the_whole_statement()
+        {
+            var r = Complete("SELECT * FROM dbo.Customers AS | WHERE EXISTS (SELECT 1 FROM dbo.Customers c)");
+            Assert.Equal("c2", r.Items.Single().InsertText);
+        }
+
         [Fact]
         public void Star_does_not_expand_subquery_tables()
         {

@@ -35,6 +35,8 @@ namespace SqlSense.Core.Tests
         [InlineData("ALTER SERVER ROLE |sysadmin ADD MEMBER bob", "server role sysadmin")]
         [InlineData("ALTER SCHEMA |sales TRANSFER dbo.x", "schema sales")]
         [InlineData("USE |master", "database master")]
+        [InlineData("SELECT * FROM dbo.Customers c JOIN (SELECT |CustomerID FROM sales.SalesOrderHeader) o ON 1 = 1", "column sales.SalesOrderHeader.CustomerID")]
+        [InlineData("SELECT |Name FROM dbo.Customers WHERE CustomerID IN (SELECT CustomerID FROM sales.SalesOrderHeader)", "column dbo.Customers.Name")]
         public void Names_the_object_under_the_mouse(string sql, string title)
         {
             Assert.Equal(title, Hover(sql)?.Title);
