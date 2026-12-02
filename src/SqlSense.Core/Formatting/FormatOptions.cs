@@ -100,6 +100,12 @@ namespace SqlSense.Core.Formatting
         /// </summary>
         public int WrapInsertColumnsLongerThan { get; set; } = 80;
 
+        /// <summary>
+        /// An "IN ( … )" value list whose line would end past this column is filled line by line up to it, continuation
+        /// lines aligned after the opening parenthesis (0 = never wrap).
+        /// </summary>
+        public int WrapInListsLongerThan { get; set; } = 80;
+
         /// <summary>Case of system functions such as @@ROWCOUNT.</summary>
         public KeywordCasing GlobalVariableCase { get; set; } = KeywordCasing.AsIs;
 

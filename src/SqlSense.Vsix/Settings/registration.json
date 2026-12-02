@@ -318,6 +318,13 @@
       "default": 80,
       "minimum": 0
     },
+    "sqlSense.formatting.inListsLongerThan": {
+      "type": "integer",
+      "title": "Wrap IN lists past column",
+      "description": "When an 'IN ( … )' value list would make its line longer than this many characters, the values are filled line by line up to this width, continuation lines aligned after the opening parenthesis. 0 = never wrap.",
+      "default": 80,
+      "minimum": 0
+    },
     "sqlSense.formatting.alignAliases": {
       "type": "boolean",
       "title": "Align aliases",

@@ -435,6 +435,14 @@ SELECT col1, col2, col3, col4, col5
 FROM tblB
 ```
 
+**Danh sách giá trị của IN:** khi `IN ( … )` làm dòng dài quá 80 ký tự (tuỳ chọn *Wrap IN lists past column*;
+0 = không bao giờ ngắt), các giá trị được xếp kín từng dòng tới độ rộng đó, dòng tiếp theo thẳng hàng sau dấu `(`:
+
+```sql
+WHERE so_ct IN ('K000226079', 'K000226079', 'K000226079', 'K000226079',
+                'K000226079', 'K000226079')
+```
+
 **Thống nhất style cho cả team:** export style từ SQL Prompt (file `.json`) rồi mỗi người chạy
 **Tools › SqlSense › Import SQL Prompt Style...**. Hộp thoại sau khi import liệt kê số thiết lập đã áp dụng và
 những thiết lập chưa có tương đương; chi tiết ở Show Log.

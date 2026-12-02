@@ -84,6 +84,8 @@ binaries are used. The parser is Microsoft's open-source `Microsoft.SqlServer.Tr
 - INSERT column lists longer than 80 characters (option *Wrap INSERT column lists longer than*) are filled line by line
   up to that width; a single `VALUES` row or the `INSERT … SELECT` list breaks after the same columns, so line n of
   values matches line n of columns. Commas go first or last as configured; several `VALUES` rows stay one per line.
+- Long `IN ( … )` value lists (past column 80, option *Wrap IN lists past column*) are filled line by line, continuation
+  lines aligned after the opening parenthesis.
 - Keeps comments and blank lines between statements.
 - **Safe by construction:** after formatting, the token stream is compared with the original. If anything other than
   whitespace or word case would change, nothing is applied and the reason is shown in the status bar.

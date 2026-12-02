@@ -437,6 +437,14 @@ SELECT col1, col2, col3, col4, col5
 FROM tblB
 ```
 
+**IN value lists:** when an `IN ( … )` list would make its line longer than 80 characters (option *Wrap IN lists past
+column*; 0 = never wrap), the values are packed onto each line up to that width, continuation lines aligned after the `(`:
+
+```sql
+WHERE so_ct IN ('K000226079', 'K000226079', 'K000226079', 'K000226079',
+                'K000226079', 'K000226079')
+```
+
 **One style for the whole team:** export the style from SQL Prompt (`.json` file), then everyone runs
 **Tools › SqlSense › Import SQL Prompt Style...**. After importing, a dialog lists how many settings were applied and
 which settings have no equivalent yet; details are in Show Log.

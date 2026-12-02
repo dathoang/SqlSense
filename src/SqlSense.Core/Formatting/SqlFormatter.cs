@@ -192,6 +192,7 @@ namespace SqlSense.Core.Formatting
             public int StatementStartSig;
             public int AlignGroup;
             public bool SpaceInside;
+            public int WrapColumn = -1;  // wrapped IN list: column its continuation lines start at
             public int BreakBeforeSig = -1; // first select item after DISTINCT / TOP
             public int WhenColumn;
             public bool FirstWhenInline;
@@ -764,6 +765,14 @@ namespace SqlSense.Core.Formatting
                         Write(" ");
                         f.SpaceInside = true;
                     }
+                    if (prev != null && prev.Is("IN") && _o.WrapInListsLongerThan > 0 && !InCompact)
+                    {
+                        // A long IN list is filled line by line (see Comma); a comment inside keeps it as it is.
+                        var close = MatchingParen(s);
+                        var len = close > s + 1 ? Measure(s + 1, close) : int.MaxValue;
+                        if (len != int.MaxValue && _col + len + (f.SpaceInside ? 1 : 0) > _o.WrapInListsLongerThan)
+                            f.WrapColumn = _col;
+                    }
                     _frames.Push(f);
                 }
                 Done(t);
@@ -797,6 +806,14 @@ namespace SqlSense.Core.Formatting
                     Done(t);
                     return;
                 }
+                if (top.Kind == FrameKind.Paren && top.WrapColumn >= 0 && !InCompact)
+                {
+                    Write(",");
+                    if (_col + 1 + NextListItemLength(s, top.SpaceInside) > _o.WrapInListsLongerThan)
+                        NewLineAt(top.WrapColumn, false);
+                    Done(t);
+                    return;
+                }
                 if (top.IsStatementLevel && _breakCommas.Contains(s) && top.ItemColumn > 0)
                 {
                     PlaceComma(top.ItemColumn);
@@ -811,6 +828,26 @@ namespace SqlSense.Core.Formatting
                 }
                 Write(",");
                 Done(t);
+            }
+
+            /// <summary>
+            /// Length of the list item after the comma at <paramref name="comma"/>, plus what must stay on its line:
+            /// its own comma, or the closing parenthesis (and the space before it) for the last item.
+            /// </summary>
+            private int NextListItemLength(int comma, bool spaceInside)
+            {
+                var depth = 0;
+                for (var k = comma + 1; k < _sig.Count; k++)
+                {
+                    var x = _sig[k].Text;
+                    if (x == "(") depth++;
+                    else if (x == ")" && depth-- == 0) return Item(k) + 1 + (spaceInside ? 1 : 0);
+                    else if (x == "," && depth == 0) return Item(k) + 1;
+                }
+                return 0;
+
+                // An item with a comment in it never fits; an empty one is nothing.
+                int Item(int end) => end - 1 < comma + 1 ? 0 : Math.Min(Measure(comma + 1, end - 1), 100000);
             }
 
             private void PlaceComma(int itemColumn)

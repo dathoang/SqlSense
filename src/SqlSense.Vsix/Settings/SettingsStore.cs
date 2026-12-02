@@ -170,6 +170,7 @@ namespace SqlSense.Settings
             DdlConstraintsOnNewLines = Get(Formatting + "ddlConstraintsOnNewLines", false),
             ConstraintColumnsOnNewLines = GetEnum(Formatting + "constraintColumnsOnNewLines", ListWrap.Never),
             WrapInsertColumnsLongerThan = Math.Max(0, Get(Formatting + "insertColumnsLongerThan", 80)),
+            WrapInListsLongerThan = Math.Max(0, Get(Formatting + "inListsLongerThan", 80)),
             AlignAliases = Get(Formatting + "alignAliases", false),
             AlignComments = Get(Formatting + "alignComments", false),
             AlignMultilineComments = Get(Formatting + "alignMultilineComments", false),

@@ -168,6 +168,7 @@ namespace SqlSense.Core.Tests
         [InlineData("select a /* one\n     two\n     three */ from t\ngo\n\n\nselect 1")]
         [InlineData("alter table dbo.T alter column Code varchar(10) not null; alter table dbo.T drop constraint DF_T, column Old; alter table dbo.T drop column if exists A, B")]
         [InlineData(LongInsert)]
+        [InlineData("select * from ph81 where so_ct in ('K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079') and x not in (convert(int, 1), 22222222222, 33333333333, 44444444444, 55555555555, 66666666666)")]
         [InlineData("insert into dbo.SomeTable (col1, col2, col3, col4, col5, col21, col22, col23, col24, col25, col26, col27) select top (5) a.col1 as c1, col2, col3 x, col4, col5, col21, col22, col23, col24, col25, col26, col27 from tblB a where a.col1 = 1")]
         [InlineData("begin insert into dbo.SomeRatherLongTableName (FirstColumn, SecondColumn, ThirdColumn) values (case when @a = 1 then null else default end, (select max(x) from t), 3) -- note\nend")]
         public void Formatting_never_changes_tokens_and_is_idempotent(string sql)
@@ -299,6 +300,31 @@ namespace SqlSense.Core.Tests
                 "     , col21, col22, col23, col24, col25\n" +
                 "FROM tblB";
             Assert.Equal(expected, Fmt(o, "insert into tblA (col1, col2, col3, col4, col5, col21, col22, col23, col24, col25) select col1, col2, col3, col4, col5, col21, col22, col23, col24, col25 from tblB"));
+        }
+
+        [Fact]
+        public void Long_in_lists_are_filled_line_by_line()
+        {
+            var o = new FormatOptions { NewLine = "\n" };
+            const string sql = "select * from ph81 where so_ct in ('K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079')";
+            Assert.Equal(
+                "SELECT *\n" +
+                "FROM ph81\n" +
+                "WHERE so_ct IN ('K000226079', 'K000226079', 'K000226079', 'K000226079',\n" +
+                "                'K000226079', 'K000226079', 'K000226079', 'K000226079',\n" +
+                "                'K000226079')",
+                Fmt(o, sql));
+            // Space inside the parentheses: continuation lines line up with the first value.
+            Assert.Equal(
+                "SELECT *\n" +
+                "FROM t\n" +
+                "WHERE a IN ( 1111111111, 2222222222, 3333333333, 4444444444, 5555555555,\n" +
+                "             6666666666, 7777777777 )",
+                Fmt(new FormatOptions { NewLine = "\n", SpaceInsideInLists = true },
+                    "select * from t where a in (1111111111, 2222222222, 3333333333, 4444444444, 5555555555, 6666666666, 7777777777)"));
+            // Short lists, and the option off, stay on one line.
+            Assert.Equal("SELECT *\nFROM t\nWHERE a IN (1, 2, 3)", Fmt(o, "select * from t where a in (1, 2, 3)"));
+            Assert.DoesNotContain("\n ", Fmt(new FormatOptions { NewLine = "\n", WrapInListsLongerThan = 0 }, sql));
         }
 
         [Fact]
