@@ -21,10 +21,25 @@ the code you write all the time, and a SQL formatter that never changes what a s
     ---
 
     Tables after `FROM`/`JOIN`, columns by alias, procedures after `EXEC`, data types, databases, variables. Knows
-    CTEs, temp tables and table variables. Fuzzy matching: `soh` finds `SalesOrderHeader`. Security statements
-    (`ALTER ROLE`, `ADD MEMBER`, `GRANT … TO`) list existing users, roles, logins and schemas; `BACKUP`/`RESTORE`,
-    `DBCC`, `ALTER DATABASE`, `ALTER INDEX` list databases, recent backup files, `WITH` options and indexes. Hover a
-    name to see its columns, parameters or role members.
+    CTEs, temp tables, table variables and subqueries (each level sees only its own and outer tables), other databases
+    and linked servers (`OtherDb.dbo.`). Fuzzy matching: `soh` finds `SalesOrderHeader`. `JOIN` and comparisons
+    rank the matching key column first; recently picked items rise. Security statements (`ALTER ROLE`, `ADD MEMBER`,
+    `GRANT … TO`) list existing users, roles, logins and schemas; `BACKUP`/`RESTORE`, `DBCC`, `ALTER DATABASE`,
+    `ALTER INDEX` and `CREATE`/`ALTER TABLE` list databases, backup files, options, indexes and columns.
+
+-   :material-information-outline: **Hover info**
+
+    ---
+
+    Rest the mouse on a name to see what it is: a table's columns and foreign keys, procedure parameters, role
+    members, a database's state, files and last backups.
+
+-   :material-refresh: **Metadata that keeps up**
+
+    ---
+
+    Metadata loads in the background and is cached per server, database and login; the status bar shows progress.
+    Running `CREATE`/`ALTER`/`DROP` reloads the affected database, **Ctrl+Shift+D** reloads it on demand.
 
 -   :material-auto-fix: **Code generators**
 
@@ -32,7 +47,8 @@ the code you write all the time, and a SQL formatter that never changes what a s
 
     Unique aliases, `JOIN … ON` conditions from foreign keys and same-named columns, `INSERT … VALUES` templates
     (also for tables in another database: `INSERT INTO DbA.dbo.`) and `EXEC` parameters, `SELECT *` expanded to the
-    column list, snippets (`ssf`, `bt`, `cte` … + Tab).
+    column list, select-list aliases reused in `WHERE`/`GROUP BY`, snippets (`ssf`, `bt`, `cte` … + Tab, or your own
+    `.sql` files).
 
 -   :material-file-replace-outline: **ALTER with the current definition**
 
@@ -47,7 +63,7 @@ the code you write all the time, and a SQL formatter that never changes what a s
 
     **Ctrl+K, Ctrl+Y**. After formatting, SqlSense compares every token with the original; if anything other than
     whitespace and letter case would change, nothing is applied. Long `INSERT` column lists are filled line by line,
-    with values breaking to match the columns. Imports SQL Prompt styles.
+    with values breaking to match the columns; long `IN ( … )` lists wrap the same way. Imports SQL Prompt styles.
 
 -   :material-unfold-less-horizontal: **Folding by level**
 
@@ -68,7 +84,7 @@ the code you write all the time, and a SQL formatter that never changes what a s
     ---
 
     Tabs, the editor frame and the status bar are colored by server/database, e.g. PROD in red, so you don't run a
-    script in the wrong environment.
+    script in the wrong environment. Set a color from the tab's right-click menu.
 
 </div>
 

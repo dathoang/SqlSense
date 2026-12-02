@@ -21,17 +21,33 @@ thường gặp và định dạng SQL mà không bao giờ làm đổi nghĩa c
     ---
 
     Bảng sau `FROM`/`JOIN`, cột theo alias, procedure sau `EXEC`, kiểu dữ liệu, database, biến. Hiểu CTE, bảng tạm,
-    biến bảng. Tìm mờ: gõ `soh` ra `SalesOrderHeader`. Câu lệnh phân quyền (`ALTER ROLE`, `ADD MEMBER`, `GRANT … TO`)
-    gợi ý user, role, login, schema có sẵn; `BACKUP`/`RESTORE`, `DBCC`, `ALTER DATABASE`, `ALTER INDEX` gợi ý
-    database, file backup gần nhất, tuỳ chọn `WITH`, index. Rê chuột lên tên để xem cột, tham số, thành viên role.
+    biến bảng, subquery (mỗi cấp chỉ thấy bảng của mình và của truy vấn ngoài), database khác và linked server
+    (`DbKhac.dbo.`). Tìm mờ: gõ `soh` ra `SalesOrderHeader`. Sau `JOIN` và trong phép so sánh, cột khoá tương ứng lên
+    đầu; mục vừa chọn được ưu tiên. Câu lệnh phân quyền (`ALTER ROLE`, `ADD MEMBER`, `GRANT … TO`) gợi ý user, role,
+    login, schema có sẵn; `BACKUP`/`RESTORE`, `DBCC`, `ALTER DATABASE`, `ALTER INDEX`, `CREATE`/`ALTER TABLE` gợi ý
+    database, file backup, tuỳ chọn, index và cột.
+
+-   :material-information-outline: **Xem thông tin khi rê chuột**
+
+    ---
+
+    Rê chuột lên tên để biết đó là gì: cột và khoá ngoại của bảng, tham số procedure, thành viên role, trạng thái,
+    file và lần backup gần nhất của database.
+
+-   :material-refresh: **Metadata luôn cập nhật**
+
+    ---
+
+    Metadata tải ngầm và được cache theo server, database, login; thanh trạng thái hiện tiến trình. Chạy
+    `CREATE`/`ALTER`/`DROP` thì database liên quan tự tải lại, **Ctrl+Shift+D** để tải lại khi cần.
 
 -   :material-auto-fix: **Tự sinh code**
 
     ---
 
     Alias không trùng, điều kiện `JOIN … ON` từ khoá ngoại và cột cùng tên, khuôn `INSERT … VALUES` (cả bảng ở database
-    khác: `INSERT INTO DbA.dbo.`) và tham số `EXEC`, mở rộng `SELECT *` thành danh sách cột, snippet (`ssf`, `bt`,
-    `cte` … + Tab).
+    khác: `INSERT INTO DbA.dbo.`) và tham số `EXEC`, mở rộng `SELECT *` thành danh sách cột, dùng lại alias của danh
+    sách SELECT trong `WHERE`/`GROUP BY`, snippet (`ssf`, `bt`, `cte` … + Tab, hoặc file `.sql` của riêng bạn).
 
 -   :material-file-replace-outline: **ALTER có sẵn định nghĩa**
 
@@ -45,7 +61,8 @@ thường gặp và định dạng SQL mà không bao giờ làm đổi nghĩa c
     ---
 
     **Ctrl+K, Ctrl+Y**. Sau khi định dạng, SqlSense so lại từng token với bản gốc. Nếu có gì khác ngoài khoảng trắng và
-    hoa/thường thì không áp dụng. Danh sách cột `INSERT` dài được xếp kín từng dòng, giá trị ngắt dòng khớp với cột.
+    hoa/thường thì không áp dụng. Danh sách cột `INSERT` dài được xếp kín từng dòng, giá trị ngắt dòng khớp với cột;
+    danh sách `IN ( … )` dài cũng được xuống dòng như vậy.
     Nhập được style của SQL Prompt.
 
 -   :material-unfold-less-horizontal: **Thu gọn code theo cấp**
@@ -66,7 +83,7 @@ thường gặp và định dạng SQL mà không bao giờ làm đổi nghĩa c
     ---
 
     Tab, khung editor và thanh trạng thái được tô màu theo server/database, ví dụ PROD màu đỏ, để tránh chạy nhầm
-    môi trường.
+    môi trường. Đặt màu ngay từ menu chuột phải trên tab.
 
 </div>
 

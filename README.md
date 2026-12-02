@@ -23,6 +23,8 @@ binaries are used. The parser is Microsoft's open-source `Microsoft.SqlServer.Tr
   tables; aliases of such tables get their columns, and hover works on every part. Another database's or a linked
   server's metadata loads in the background the first time it's named; the list reopens when it arrives.
 - Knows CTEs, temp tables (`CREATE TABLE #t`, `SELECT … INTO #t`), table variables, derived tables, and `UPDATE a … FROM t a`.
+  Columns follow the query level: a subquery's tables aren't offered in the outer query; a subquery sees its own and the
+  outer query's tables.
 - Fuzzy matching: `soh` finds `SalesOrderHeader`; an exact name ranks first (`sys` → the schema, not `sys.syscolumns`),
   then prefix matches. Typing `.` only commits a schema, database, alias or the exact name typed, never a table with its alias.
 - Metadata loads in the background per server/database/login and is cached (30 min by default); `USE db` switches the
@@ -117,7 +119,7 @@ User guide, from install to the main use cases: [deploy/USER-GUIDE.md](deploy/US
 ## Install
 
 Download `SqlSense-<version>.zip` from the [latest release](https://github.com/dathoang/SqlSense/releases/latest)
-(currently [1.9.0](https://github.com/dathoang/SqlSense/releases/tag/v1.9.0)) or build it (below), unzip it,
+(currently [1.9.1](https://github.com/dathoang/SqlSense/releases/tag/v1.9.1)) or build it (below), unzip it,
 close SSMS 22 and double-click `Install.cmd`. It finds every
 SSMS 22 instance with vswhere and runs SSMS's own `VSIXInstaller.exe` (per user, no admin rights). Double-clicking
 the `.vsix` itself may install into Visual Studio instead. `Uninstall.cmd` removes it.
@@ -134,8 +136,8 @@ Requires Visual Studio 2026 (or 2022) with the *Visual Studio extension developm
 Node.js 22+ (renders the user guide to .docx via `deploy\tools`; `npm ci` runs there on first use).
 
 ```powershell
-.\deploy\Build-Package.ps1 -Version 1.9.0           # tests, Rebuild Release, zip + separate .vsix and .docx in dist\
-.\deploy\Build-Package.ps1 -Version 1.9.0 -Install  # ... and install into this machine's SSMS 22
+.\deploy\Build-Package.ps1 -Version 1.9.1           # tests, Rebuild Release, zip + separate .vsix and .docx in dist\
+.\deploy\Build-Package.ps1 -Version 1.9.1 -Install  # ... and install into this machine's SSMS 22
 ```
 
 Raise the version for every release: VSIXInstaller won't install the same version over itself. By hand:

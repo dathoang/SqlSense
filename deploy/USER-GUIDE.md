@@ -112,6 +112,8 @@ SELECT * FROM dbo.Customers AS ⇥  →  suggests alias c
 * Typing a complete name (for example `sys`) selects that name ahead of tables starting with it. A `.` only inserts a schema,
   database, alias or exactly the name just typed, never a table with an alias: `FROM sys.` keeps `sys.` and then lists system views.
 * Recognises CTEs, temp tables `#t` (`CREATE TABLE #t`, `SELECT … INTO #t`), table variables, derived tables.
+* Columns follow the query level: in `SELECT … FROM ph81 WHERE stt_rec NOT IN (SELECT stt_rec FROM ct70)` the outer
+  SELECT offers only `ph81`'s columns; inside the subquery you get `ct70`'s and the outer query's.
 
 **Fully qualified names in other databases and linked servers:**
 
@@ -614,8 +616,8 @@ Requirements: Visual Studio 2022/2026 with the **Visual Studio extension develop
 (to generate the Word guide from `deploy\HUONG-DAN-SU-DUNG.md`; on first run the script runs `npm ci` in `deploy\tools`).
 
 ```powershell
-.\deploy\Build-Package.ps1 -Version 1.9.0           # test + rebuild + package
-.\deploy\Build-Package.ps1 -Version 1.9.0 -Install  # ... and install into SSMS on this machine
+.\deploy\Build-Package.ps1 -Version 1.9.1           # test + rebuild + package
+.\deploy\Build-Package.ps1 -Version 1.9.1 -Install  # ... and install into SSMS on this machine
 .\deploy\Build-Package.ps1 -SkipTests               # keep the version, skip unit tests
 ```
 

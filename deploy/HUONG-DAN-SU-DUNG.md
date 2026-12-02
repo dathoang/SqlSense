@@ -111,6 +111,8 @@ SELECT * FROM dbo.Customers AS ⇥  →  gợi ý alias c
 * Gõ trọn một tên (ví dụ `sys`) thì tên đó được chọn trước các bảng bắt đầu bằng nó. Dấu `.` chỉ chèn schema, database,
   alias hoặc đúng tên vừa gõ, không bao giờ chèn một bảng kèm alias: `FROM sys.` giữ nguyên `sys.` rồi liệt kê view hệ thống.
 * Nhận biết CTE, bảng tạm `#t` (`CREATE TABLE #t`, `SELECT … INTO #t`), biến bảng, derived table.
+* Cột được gợi ý theo đúng cấp truy vấn: trong `SELECT … FROM ph81 WHERE stt_rec NOT IN (SELECT stt_rec FROM ct70)`,
+  SELECT ngoài chỉ có cột của `ph81`; trong subquery có cột của `ct70` và của bảng ở truy vấn ngoài.
 
 **Tên đầy đủ sang database khác và linked server:**
 
@@ -612,8 +614,8 @@ Yêu cầu: Visual Studio 2022/2026 với workload **Visual Studio extension dev
 (để sinh tài liệu Word từ `deploy\HUONG-DAN-SU-DUNG.md`; lần đầu script tự chạy `npm ci` trong `deploy\tools`).
 
 ```powershell
-.\deploy\Build-Package.ps1 -Version 1.9.0           # test + rebuild + đóng gói
-.\deploy\Build-Package.ps1 -Version 1.9.0 -Install  # ... và cài luôn vào SSMS trên máy này
+.\deploy\Build-Package.ps1 -Version 1.9.1           # test + rebuild + đóng gói
+.\deploy\Build-Package.ps1 -Version 1.9.1 -Install  # ... và cài luôn vào SSMS trên máy này
 .\deploy\Build-Package.ps1 -SkipTests               # giữ nguyên phiên bản, bỏ qua unit test
 ```
 
