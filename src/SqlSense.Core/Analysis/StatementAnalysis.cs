@@ -283,50 +283,67 @@ namespace SqlSense.Core.Analysis
             // Scopes enclosing the position, innermost first.
             var chain = new List<int>();
             for (var s = scopes.ScopeAt(position); s >= 0; s = scopes.Parent(s)) chain.Add(s);
-            var visible = new HashSet<int>(chain) { -1 };
-            foreach (var open in chain)
-                if (IsIsolatedScope(sig, start, open, scopes)) visible.Remove(scopes.Parent(open));
-            var enclosing = new HashSet<int>(chain);
+            var visible = new HashSet<int>(chain);
+            foreach (var s in chain)
+                if (scopes.Open(s) >= 0 && IsIsolatedScope(sig, start, scopes.Open(s), scopes)) visible.Remove(scopes.Parent(s));
+            var enclosing = new HashSet<int>(chain.Select(scopes.Open).Where(o => o >= 0));
             refs.RemoveAll(r => enclosing.Contains(r.TokenIndex) || !visible.Contains(scopes.ScopeAt(r.TokenIndex)));
         }
 
-        /// <summary>Innermost enclosing subquery "(" ("(SELECT" / "(WITH") of every token, computed in one pass.</summary>
+        /// <summary>
+        /// Query scope of every token, computed in one pass: the statement level (scope 0), each subquery
+        /// ("(SELECT" / "(WITH"), and within either, each branch of UNION / EXCEPT / INTERSECT.
+        /// </summary>
         private sealed class SubqueryScopeMap
         {
             private readonly int _start;
             private readonly int[] _scope;
-            private readonly Dictionary<int, int> _parent = new Dictionary<int, int>();
+            private readonly List<int> _open = new List<int> { -1 };   // per scope: its subquery "(", -1 at statement level
+            private readonly List<int> _parent = new List<int> { -1 }; // per scope: the scope holding it
 
             public SubqueryScopeMap(List<SqlToken> sig, int start, int last)
             {
                 _start = start;
                 _scope = new int[Math.Max(0, last - start + 1)];
-                var stack = new Stack<int>(); // scope to restore when each "(" closes
-                var current = -1;
+                var stack = new Stack<(int Restore, bool Subquery)>(); // per open "(": scope to restore when it closes
+                var current = 0;
                 for (var i = start; i <= last; i++)
                 {
                     _scope[i - start] = current;
                     if (i >= sig.Count) continue;
-                    if (sig[i].Text == "(")
+                    var t = sig[i];
+                    if (t.Text == "(")
                     {
-                        stack.Push(current);
-                        if (i + 1 < sig.Count && (sig[i + 1].Is("SELECT") || sig[i + 1].Is("WITH")))
-                        {
-                            _parent[i] = current;
-                            current = i;
-                        }
+                        var subquery = i + 1 < sig.Count && (sig[i + 1].Is("SELECT") || sig[i + 1].Is("WITH"));
+                        stack.Push((current, subquery));
+                        if (subquery) current = NewScope(i, current);
                     }
-                    else if (sig[i].Text == ")" && stack.Count > 0)
+                    else if (t.Text == ")" && stack.Count > 0)
                     {
-                        current = stack.Pop();
+                        current = stack.Pop().Restore;
+                    }
+                    else if ((t.Is("UNION") || t.Is("EXCEPT") || t.Is("INTERSECT")) && (stack.Count == 0 || stack.Peek().Subquery))
+                    {
+                        // Next branch of the same query: same "(" and parent, but none of the previous branch's sources.
+                        current = NewScope(_open[current], _parent[current]);
                     }
                 }
             }
 
-            /// <summary>Scope of sig[index]: the subquery "(" holding it, or -1 for the statement level.</summary>
-            public int ScopeAt(int index) => index < _start || index - _start >= _scope.Length ? -1 : _scope[index - _start];
+            private int NewScope(int open, int parent)
+            {
+                _open.Add(open);
+                _parent.Add(parent);
+                return _open.Count - 1;
+            }
 
-            public int Parent(int open) => _parent.TryGetValue(open, out var p) ? p : -1;
+            /// <summary>Scope of sig[index] (0 = first branch of the statement level).</summary>
+            public int ScopeAt(int index) => index < _start || index - _start >= _scope.Length ? 0 : _scope[index - _start];
+
+            public int Parent(int scope) => _parent[scope];
+
+            /// <summary>The subquery "(" of a scope, -1 at statement level.</summary>
+            public int Open(int scope) => _open[scope];
         }
 
         /// <summary>A derived table after FROM/JOIN/USING/"FROM a," or a CTE body: can't see its parent query's sources.</summary>
@@ -335,7 +352,7 @@ namespace SqlSense.Core.Analysis
             if (open <= start) return false;
             var prev = sig[open - 1];
             if (prev.Is("FROM") || prev.Is("JOIN") || prev.Is("USING")) return true;
-            if (prev.Is("AS")) return scopes.ScopeAt(open) == -1 && IsCteName(sig, start, open - 2);
+            if (prev.Is("AS")) return scopes.Open(scopes.ScopeAt(open)) == -1 && IsCteName(sig, start, open - 2);
             if (prev.Text != ",") return false;
             // "FROM a, (SELECT …) b" / "FROM a JOIN b ON … , (SELECT …) c": the comma belongs to a FROM list.
             var depth = 0;

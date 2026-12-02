@@ -113,7 +113,8 @@ SELECT * FROM dbo.Customers AS ⇥  →  gợi ý alias c
 * Nhận biết CTE, bảng tạm `#t` (`CREATE TABLE #t`, `SELECT … INTO #t`), biến bảng, derived table.
 * Cột được gợi ý theo đúng cấp truy vấn: trong `SELECT … FROM ph81 WHERE stt_rec NOT IN (SELECT stt_rec FROM ct70)`,
   SELECT ngoài chỉ có cột của `ph81`; trong subquery có cột của `ct70` và của bảng ở truy vấn ngoài. Bảng dẫn xuất
-  (`JOIN (SELECT … FROM ct70) AS ct`) và thân CTE chỉ thấy bảng của chính nó, trừ khi dùng `APPLY`.
+  (`JOIN (SELECT … FROM ct70) AS ct`) và thân CTE chỉ thấy bảng của chính nó, trừ khi dùng `APPLY`. Mỗi nhánh của `UNION` / `EXCEPT` / `INTERSECT`
+  chỉ thấy bảng của nhánh đó.
 
 **Tên đầy đủ sang database khác và linked server:**
 

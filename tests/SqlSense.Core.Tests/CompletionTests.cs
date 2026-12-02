@@ -368,6 +368,26 @@ namespace SqlSense.Core.Tests
             Assert.Equal(new[] { "ActiveCustomers" }, names);
         }
 
+        [Theory]
+        [InlineData("SELECT CustomerID FROM dbo.Customers UNION ALL SELECT | FROM dbo.ActiveCustomers", "ActiveCustomers")]
+        [InlineData("SELECT | FROM dbo.Customers UNION ALL SELECT CustomerID FROM dbo.ActiveCustomers", "Customers")]
+        [InlineData("SELECT CustomerID FROM dbo.Customers EXCEPT SELECT | FROM dbo.ActiveCustomers", "ActiveCustomers")]
+        [InlineData("SELECT * FROM (SELECT CustomerID FROM dbo.Customers UNION SELECT | FROM dbo.ActiveCustomers) u", "ActiveCustomers")]
+        [InlineData("WITH r AS (SELECT CustomerID FROM dbo.Customers UNION ALL SELECT | FROM dbo.ActiveCustomers JOIN r ON 1 = 1) SELECT * FROM r", "ActiveCustomers r")]
+        public void Union_branch_sees_only_its_own_tables(string sql, string expected)
+        {
+            var names = Complete(sql).Context.TablesInScope.Select(t => t.Name);
+            Assert.Equal(expected, string.Join(" ", names));
+        }
+
+        [Fact]
+        public void Union_branch_of_a_subquery_still_sees_the_outer_tables()
+        {
+            var names = Complete("SELECT * FROM dbo.Customers c WHERE c.CustomerID IN (SELECT 1 FROM dbo.ActiveCustomers UNION SELECT | FROM sales.SalesOrderHeader)")
+                .Context.TablesInScope.Select(t => t.Name).OrderBy(x => x);
+            Assert.Equal(new[] { "Customers", "SalesOrderHeader" }, names);
+        }
+
         [Fact]
         public void Generated_alias_is_unique_in_the_whole_statement()
         {
