@@ -617,8 +617,8 @@ Requirements: Visual Studio 2022/2026 with the **Visual Studio extension develop
 (to generate the Word guide from `deploy\HUONG-DAN-SU-DUNG.md`; on first run the script runs `npm ci` in `deploy\tools`).
 
 ```powershell
-.\deploy\Build-Package.ps1 -Version 1.9.2           # test + rebuild + package
-.\deploy\Build-Package.ps1 -Version 1.9.2 -Install  # ... and install into SSMS on this machine
+.\deploy\Build-Package.ps1 -Version 1.9.3           # test + rebuild + package
+.\deploy\Build-Package.ps1 -Version 1.9.3 -Install  # ... and install into SSMS on this machine
 .\deploy\Build-Package.ps1 -SkipTests               # keep the version, skip unit tests
 ```
 
