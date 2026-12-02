@@ -312,6 +312,27 @@ namespace SqlSense.Core.Tests
             Assert.Equal(new[] { "Customers", "SalesOrderHeader" }, names);
         }
 
+        [Theory]
+        [InlineData("SELECT * FROM dbo.Customers AS c JOIN (SELECT CustomerID, | FROM sales.SalesOrderHeader) AS ct ON ct.CustomerID = c.CustomerID")]
+        [InlineData("SELECT * FROM dbo.Customers AS c JOIN (SELECT CustomerID, |")]
+        [InlineData("SELECT * FROM dbo.Customers c, (SELECT | FROM sales.SalesOrderHeader) ct")]
+        [InlineData("WITH x AS (SELECT | FROM sales.SalesOrderHeader) SELECT * FROM dbo.Customers c JOIN x ON 1 = 1")]
+        public void Derived_table_sees_only_its_own_tables(string sql)
+        {
+            var names = Complete(sql).Context.TablesInScope.Select(t => t.Name ?? "(derived)").ToList();
+            Assert.DoesNotContain("Customers", names);
+            Assert.DoesNotContain("(derived)", names);
+            if (sql.Contains("FROM sales.")) Assert.Equal(new[] { "SalesOrderHeader" }, names);
+        }
+
+        [Fact]
+        public void Apply_subquery_sees_the_outer_tables()
+        {
+            var names = Complete("SELECT * FROM dbo.Customers c CROSS APPLY (SELECT | FROM sales.SalesOrderHeader o) ct")
+                .Context.TablesInScope.Select(t => t.Name).OrderBy(x => x);
+            Assert.Equal(new[] { "Customers", "SalesOrderHeader" }, names);
+        }
+
         [Fact]
         public void Star_does_not_expand_subquery_tables()
         {

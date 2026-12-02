@@ -233,18 +233,50 @@ namespace SqlSense.Core.Analysis
 
         /// <summary>
         /// Drops the table sources that sig[position] can't see: those inside a subquery
-        /// ("(SELECT …" / "(WITH …") that doesn't enclose position. Sources of enclosing queries
-        /// stay (correlated subqueries see them); a derived table stays as its own "(" ref.
+        /// ("(SELECT …" / "(WITH …") that doesn't enclose position, and, inside a derived table
+        /// (FROM/JOIN/USING ( … )) or a CTE body, the sources of the query holding it (only APPLY
+        /// and nested subqueries are correlated). A derived table isn't visible inside itself.
         /// </summary>
         public static void RemoveHiddenRefs(List<SqlToken> sig, int start, List<TableRef> refs, int position)
         {
             if (refs.Count == 0) return;
-            var visible = new HashSet<int>(SubqueryScopes(sig, start, position));
+            var chain = SubqueryScopes(sig, start, position);
+            var visible = new HashSet<int> { -1 };
+            for (var i = 0; i < chain.Count; i++)
+            {
+                if (IsIsolatedScope(sig, start, chain[i])) visible.Remove(i == 0 ? -1 : chain[i - 1]);
+                visible.Add(chain[i]);
+            }
+            var enclosing = new HashSet<int>(chain);
             refs.RemoveAll(r =>
             {
+                if (enclosing.Contains(r.TokenIndex)) return true;
                 var scopes = SubqueryScopes(sig, start, r.TokenIndex);
-                return scopes.Count > 0 && !visible.Contains(scopes[scopes.Count - 1]);
+                return !visible.Contains(scopes.Count > 0 ? scopes[scopes.Count - 1] : -1);
             });
+        }
+
+        /// <summary>A derived table after FROM/JOIN/USING/"FROM a," or a CTE body: can't see its parent query's sources.</summary>
+        private static bool IsIsolatedScope(List<SqlToken> sig, int start, int open)
+        {
+            if (open <= start) return false;
+            var prev = sig[open - 1];
+            if (prev.Is("FROM") || prev.Is("JOIN") || prev.Is("USING")) return true;
+            if (prev.Is("AS")) return sig[start].Is("WITH") && SubqueryScopes(sig, start, open).Count == 0;
+            if (prev.Text != ",") return false;
+            // "FROM a, (SELECT …) b": the comma belongs to a FROM list, not a select list.
+            var depth = 0;
+            for (var i = open - 2; i >= start; i--)
+            {
+                var t = sig[i];
+                if (t.Text == ")") { depth++; continue; }
+                if (t.Text == "(") { if (depth-- == 0) return false; continue; }
+                if (depth > 0 || !t.IsWord) continue;
+                if (t.Is("FROM")) return true;
+                if (t.Is("SELECT") || t.Is("WHERE") || t.Is("ON") || t.Is("BY") || t.Is("SET") || t.Is("VALUES")
+                    || t.Is("HAVING") || t.Is("INTO")) return false;
+            }
+            return false;
         }
 
         /// <summary>Indexes of the subquery "(" that enclose sig[position], outermost first.</summary>

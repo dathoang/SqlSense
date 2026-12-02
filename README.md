@@ -24,7 +24,7 @@ binaries are used. The parser is Microsoft's open-source `Microsoft.SqlServer.Tr
   server's metadata loads in the background the first time it's named; the list reopens when it arrives.
 - Knows CTEs, temp tables (`CREATE TABLE #t`, `SELECT … INTO #t`), table variables, derived tables, and `UPDATE a … FROM t a`.
   Columns follow the query level: a subquery's tables aren't offered in the outer query; a subquery sees its own and the
-  outer query's tables.
+  outer query's tables; a derived table (`JOIN ( … ) d`, not `APPLY`) or CTE body sees only its own.
 - Fuzzy matching: `soh` finds `SalesOrderHeader`; an exact name ranks first (`sys` → the schema, not `sys.syscolumns`),
   then prefix matches. Typing `.` only commits a schema, database, alias or the exact name typed, never a table with its alias.
 - Metadata loads in the background per server/database/login and is cached (30 min by default); `USE db` switches the

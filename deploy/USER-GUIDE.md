@@ -113,7 +113,8 @@ SELECT * FROM dbo.Customers AS ⇥  →  suggests alias c
   database, alias or exactly the name just typed, never a table with an alias: `FROM sys.` keeps `sys.` and then lists system views.
 * Recognises CTEs, temp tables `#t` (`CREATE TABLE #t`, `SELECT … INTO #t`), table variables, derived tables.
 * Columns follow the query level: in `SELECT … FROM ph81 WHERE stt_rec NOT IN (SELECT stt_rec FROM ct70)` the outer
-  SELECT offers only `ph81`'s columns; inside the subquery you get `ct70`'s and the outer query's.
+  SELECT offers only `ph81`'s columns; inside the subquery you get `ct70`'s and the outer query's. A derived table
+  (`JOIN (SELECT … FROM ct70) AS ct`) and a CTE body see only their own tables, except with `APPLY`.
 
 **Fully qualified names in other databases and linked servers:**
 
