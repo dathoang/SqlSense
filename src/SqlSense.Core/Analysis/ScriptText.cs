@@ -52,6 +52,30 @@ namespace SqlSense.Core.Analysis
             return new Batch(start, batchText, SqlLexer.Tokenize(batchText));
         }
 
+        private static readonly Regex UseWord = new Regex(@"\bUSE\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// Database named by the last USE statement before <paramref name="caret"/>, or null. Only real USE tokens
+        /// count: "use" inside a comment or string literal ("-- all logins use this login") is ignored.
+        /// </summary>
+        public static string DatabaseFromUse(string text, int caret)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            var before = text.Substring(0, Math.Max(0, Math.Min(caret, text.Length)));
+            if (!UseWord.IsMatch(before)) return null; // most scripts: no need to tokenize
+            var sig = Significant(SqlLexer.Tokenize(before));
+            string db = null;
+            for (var i = 0; i + 1 < sig.Count; i++)
+            {
+                if (!sig[i].Is("USE") || !sig[i + 1].IsName) continue;
+                // A name that runs up to the caret is still being typed ("USE k|"): loading it would
+                // fail, or pick the wrong database.
+                if (sig[i + 1].End >= before.Length) continue;
+                db = sig[i + 1].Unquoted;
+            }
+            return db;
+        }
+
         /// <summary>Index of the last token that starts before <paramref name="offset"/>, or -1.</summary>
         public static int TokenIndexBefore(List<SqlToken> tokens, int offset)
         {

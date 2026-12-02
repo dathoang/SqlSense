@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
-using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Utilities;
+using SqlSense.Core.Analysis;
 using SqlSense.Diagnostics;
 
 namespace SqlSense.Editor
@@ -12,8 +12,6 @@ namespace SqlSense.Editor
     internal static class SqlDocument
     {
         private static readonly ConcurrentDictionary<string, bool> SqlContentTypes = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        private static readonly Regex UseStatement = new Regex(@"\bUSE\s+(\[(?<db>[^\]]+)\]|(?<db>[A-Za-z_][\w@#$]*))",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>
         /// SSMS query windows use a legacy language service whose content type name contains "SQL";
@@ -44,19 +42,7 @@ namespace SqlSense.Editor
         }
 
         /// <summary>Database named by the last USE statement before the caret, if any.</summary>
-        public static string DatabaseFromUse(string text, int caret)
-        {
-            string db = null;
-            var before = text.Substring(0, Math.Min(caret, text.Length));
-            foreach (Match m in UseStatement.Matches(before))
-            {
-                // A name that runs up to the caret is still being typed ("USE k|"): loading it would
-                // fail, or pick the wrong database.
-                if (m.Index + m.Length == before.Length) continue;
-                db = m.Groups["db"].Value;
-            }
-            return db;
-        }
+        public static string DatabaseFromUse(string text, int caret) => ScriptText.DatabaseFromUse(text, caret);
 
         public static string LineBreak(ITextSnapshot snapshot)
         {
