@@ -16,7 +16,10 @@ binaries are used. The parser is Microsoft's open-source `Microsoft.SqlServer.Tr
 **Suggestions** (open as you type, or with Ctrl+Space)
 - Context-aware: tables/views/TVFs after `FROM`/`JOIN`/`APPLY`/`UPDATE`/`INSERT INTO`, procedures after `EXEC`,
   columns + functions + variables + keywords in expressions, data types after `DECLARE @x` and `CAST(… AS`,
-  databases after `USE`, `@variables` declared in the batch.
+  databases after `USE`, `@variables` declared in the batch, date parts (`DAY`, `MONTH` …) as the first argument of
+  `DATEDIFF`/`DATEADD`/`DATEPART`/`DATENAME`/`DATETRUNC`, data types and date styles in `CONVERT`, table hints
+  `WITH (NOLOCK …)`, `OPTION (…)` query hints, `OVER (PARTITION BY … ORDER BY … ROWS …)`, `SET` options and isolation
+  levels, `DISTINCT` first in `COUNT(`/`SUM(`.
 - Dotted names: `alias.` → that table's columns, `schema.` → objects in the schema, `db.` → schemas.
 - Three- and four-part names: `FROM`/`EXEC` also list databases and linked servers; `OtherDb.` → its schemas,
   `OtherDb.schema.` (or `OtherDb..`) → its objects, `LinkedServer.` → its databases, `LinkedServer.db.schema.` → its

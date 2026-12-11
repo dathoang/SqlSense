@@ -139,5 +139,159 @@ namespace SqlSense.Core.Tests
             Assert.Equal(ContextKind.Database, Complete("SELECT 1\nBACKUP DATABASE |").Context.Kind);
             Assert.Equal(ContextKind.Options, Complete("SELECT 1\nDBCC |").Context.Kind);
         }
+
+        [Theory]
+        [InlineData("SELECT DATEDIFF(day|", "DAY")]
+        [InlineData("SELECT DATEDIFF(DAY|, OrderDate, GETDATE()) FROM sales.SalesOrderHeader", "DAY")]
+        [InlineData("SELECT DATEADD(mo|", "MONTH")]
+        [InlineData("SELECT DATEDIFF_BIG( se|", "SECOND")]
+        [InlineData("SELECT DATETRUNC(ye|", "YEAR")]
+        [InlineData("SELECT DATEPART(weekd|", "WEEKDAY")]
+        [InlineData("SELECT DATENAME(iso|", "ISO_WEEK")]
+        public void First_argument_of_date_functions_is_a_datepart(string sql, string expected)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.Options, result.Context.Kind);
+            var first = result.Items.First();
+            Assert.Equal(expected, first.InsertText);
+            Assert.Equal(CompletionItemKind.Keyword, first.Kind);
+            Assert.DoesNotContain(result.Items, i => i.InsertText.EndsWith("()", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void Datepart_only_in_the_first_argument()
+        {
+            Assert.DoesNotContain(Names("SELECT DATEADD(|"), n => n == "WEEKDAY");
+            Assert.Equal(ContextKind.Expression, Complete("SELECT DATEDIFF(DAY, |").Context.Kind);
+            Assert.Equal(ContextKind.Expression, Complete("SELECT DAY(|").Context.Kind);
+            Assert.Equal(ContextKind.Expression, Complete("SELECT DATEFROMPARTS(|").Context.Kind);
+        }
+
+        [Theory]
+        [InlineData("SELECT CONVERT(|")]
+        [InlineData("SELECT CONVERT(varch|")]
+        [InlineData("SELECT TRY_CONVERT( |, OrderDate) FROM sales.SalesOrderHeader")]
+        public void Convert_first_argument_is_a_data_type(string sql)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.DataType, result.Context.Kind);
+            Assert.All(result.Items, i => Assert.Equal(CompletionItemKind.DataType, i.Kind));
+        }
+
+        [Fact]
+        public void Convert_third_argument_is_a_style()
+        {
+            var result = Complete("SELECT CONVERT(varchar(10), OrderDate, |) FROM sales.SalesOrderHeader");
+            Assert.Equal(ContextKind.Options, result.Context.Kind);
+            Assert.Equal("103", result.Items.First().InsertText);
+            Assert.Contains("dd/mm/yyyy", result.Items.First().Description);
+            Assert.Equal("112", Names("SELECT CONVERT(char(8), GETDATE(), 11|")[0]);
+            // Second argument and nested calls stay expressions.
+            Assert.Equal(ContextKind.Expression, Complete("SELECT CONVERT(varchar(10), |").Context.Kind);
+            Assert.Equal(ContextKind.Expression, Complete("SELECT CONVERT(varchar(10), ISNULL(a, |").Context.Kind);
+        }
+
+        [Theory]
+        [InlineData("SELECT * FROM dbo.Customers WITH (|", "NOLOCK")]
+        [InlineData("SELECT * FROM dbo.Customers c WITH (no|", "NOLOCK")]
+        [InlineData("SELECT * FROM dbo.Customers AS c WITH (NOLOCK) JOIN sales.SalesOrderHeader o WITH (|", "NOLOCK")]
+        [InlineData("SELECT * FROM dbo.Customers WITH (UPDLOCK, ro|", "ROWLOCK")]
+        [InlineData("UPDATE dbo.Customers WITH (|", "NOLOCK")]
+        [InlineData("SELECT * FROM dbo.Customers WITH (ind|", "INDEX()")]
+        public void Table_hints(string sql, string expected)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.Options, result.Context.Kind);
+            Assert.Equal(expected, result.Items.First().InsertText);
+        }
+
+        [Fact]
+        public void With_that_is_not_a_table_hint_is_unchanged()
+        {
+            Assert.NotEqual("TABLE HINT", Complete("WITH cte (|").Context.OptionList);
+            Assert.NotEqual("TABLE HINT", Complete("SELECT * FROM OPENJSON(@j) WITH (|").Context.OptionList);
+            Assert.Equal(6, Complete("SELECT * FROM dbo.Customers WITH (ind|").Items.First().CaretOffset);
+        }
+
+        [Theory]
+        [InlineData("SELECT * FROM dbo.Customers OPTION (|", "RECOMPILE")]
+        [InlineData("SELECT * FROM dbo.Customers OPTION (RECOMPILE, max|", "MAXDOP 1")]
+        [InlineData("SELECT * FROM dbo.Customers OPTION (opt|", "OPTIMIZE FOR UNKNOWN")]
+        public void Query_hints(string sql, string expected)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.Options, result.Context.Kind);
+            Assert.Equal(expected, result.Items.First().InsertText);
+        }
+
+        [Theory]
+        [InlineData("SELECT ROW_NUMBER() OVER (|", "PARTITION BY")]
+        [InlineData("SELECT ROW_NUMBER() OVER (PARTITION BY CustomerID |", "ORDER BY")]
+        [InlineData("SELECT SUM(Total) OVER (PARTITION BY o.CustomerID, YEAR(OrderDate) |", "ORDER BY")]
+        [InlineData("SELECT ROW_NUMBER() OVER (ORDER BY OrderDate |", "DESC")]
+        [InlineData("SELECT SUM(Total) OVER (ORDER BY OrderDate DESC |", "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")]
+        [InlineData("SELECT SUM(Total) OVER (ORDER BY OrderDate ro|", "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")]
+        public void Over_clause(string sql, string expected)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.Options, result.Context.Kind);
+            Assert.Equal(expected, result.Items.First().InsertText);
+        }
+
+        [Theory]
+        [InlineData("SELECT ROW_NUMBER() OVER (PARTITION BY |")]
+        [InlineData("SELECT ROW_NUMBER() OVER (PARTITION BY a, |")]
+        [InlineData("SELECT ROW_NUMBER() OVER (ORDER BY a + |")]
+        [InlineData("SELECT ROW_NUMBER() OVER (ORDER BY |")]
+        public void Over_clause_expressions_stay_expressions(string sql)
+        {
+            Assert.Equal(ContextKind.Expression, Complete(sql).Context.Kind);
+        }
+
+        [Theory]
+        [InlineData("SET |", "NOCOUNT ON")]
+        [InlineData("SET xa|", "XACT_ABORT ON")]
+        [InlineData("SELECT 1\nSET stat|", "STATISTICS IO, TIME ON")]
+        [InlineData("SET NOCOUNT |", "ON")]
+        [InlineData("SET STATISTICS IO |", "ON")]
+        [InlineData("SET TRANSACTION ISOLATION LEVEL |", "READ COMMITTED")]
+        [InlineData("SET TRANSACTION ISOLATION LEVEL sn|", "SNAPSHOT")]
+        [InlineData("SET IDENTITY_INSERT dbo.Customers |", "ON")]
+        public void Set_statement_options(string sql, string expected)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.Options, result.Context.Kind);
+            Assert.Equal(expected, result.Items.First().InsertText);
+        }
+
+        [Fact]
+        public void Set_statement_details()
+        {
+            Assert.Equal(ContextKind.TableSource, Complete("SET IDENTITY_INSERT |").Context.Kind);
+            Assert.Contains("@n", Names("DECLARE @n int\nSET |"));
+            Assert.Equal(ContextKind.Expression, Complete("UPDATE dbo.Customers SET |").Context.Kind);
+            Assert.Equal(ContextKind.Expression, Complete("DECLARE @n int\nSET @n = |").Context.Kind);
+            var identity = Complete("SET IDENTITY_INSERT|").Items.First(i => i.InsertText == "IDENTITY_INSERT  ON");
+            Assert.Equal(16, identity.CaretOffset);
+        }
+
+        [Theory]
+        [InlineData("SELECT COUNT(| FROM dbo.Customers")]
+        [InlineData("SELECT SUM(|")]
+        [InlineData("SELECT COUNT(di|")]
+        public void Aggregates_offer_distinct_first(string sql)
+        {
+            var result = Complete(sql);
+            Assert.Equal(ContextKind.Expression, result.Context.Kind);
+            Assert.Equal("DISTINCT", result.Items.First().InsertText);
+            Assert.Single(result.Items, i => i.InsertText == "DISTINCT");
+        }
+
+        [Fact]
+        public void Distinct_only_for_aggregate_first_argument()
+        {
+            Assert.NotEqual("DISTINCT", Complete("SELECT LEFT(|").Items.First().InsertText);
+            Assert.NotEqual("DISTINCT", Complete("SELECT COUNT(DISTINCT |").Items.First().InsertText);
+        }
     }
 }

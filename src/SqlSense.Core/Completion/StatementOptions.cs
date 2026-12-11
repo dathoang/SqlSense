@@ -17,7 +17,8 @@ namespace SqlSense.Core.Completion
     }
 
     /// <summary>
-    /// Options offered inside BACKUP, RESTORE, DBCC, ALTER DATABASE, ALTER INDEX, UPDATE STATISTICS, and column and
+    /// Options offered inside BACKUP, RESTORE, DBCC, ALTER DATABASE, ALTER INDEX, UPDATE STATISTICS, SET, hints, OVER (…),
+    /// the datepart and style arguments of date functions and CONVERT, and column and
     /// constraint definitions of CREATE TABLE / ALTER TABLE.
     /// </summary>
     public static class StatementOptions
@@ -333,6 +334,162 @@ namespace SqlSense.Core.Completion
             },
             ["CONSTRAINT"] = new[] { O("CONSTRAINT", "constraints of the table") },
             ["TRIGGER"] = new[] { O("TRIGGER", "triggers of the table") },
+            // First argument of DATEADD / DATEDIFF / DATEDIFF_BIG / DATETRUNC / DATE_BUCKET.
+            ["DATEADD"] = DateParts(false),
+            // First argument of DATEPART / DATENAME (also WEEKDAY, ISO_WEEK, TZOFFSET).
+            ["DATEPART"] = DateParts(true),
+            // Third argument of CONVERT / TRY_CONVERT to or from a date.
+            ["CONVERT STYLE"] = new[]
+            {
+                O("103", "date style: dd/mm/yyyy (British/French)"),
+                O("112", "date style: yyyymmdd (ISO)"),
+                O("120", "date style: yyyy-mm-dd hh:mi:ss (ODBC canonical)"),
+                O("121", "date style: yyyy-mm-dd hh:mi:ss.mmm (ODBC canonical with ms)"),
+                O("23", "date style: yyyy-mm-dd"),
+                O("126", "date style: yyyy-mm-ddThh:mi:ss.mmm (ISO 8601)"),
+                O("127", "date style: ISO 8601 with time zone Z"),
+                O("101", "date style: mm/dd/yyyy (US)"),
+                O("104", "date style: dd.mm.yyyy (German)"),
+                O("105", "date style: dd-mm-yyyy (Italian)"),
+                O("106", "date style: dd mon yyyy"),
+                O("108", "time style: hh:mi:ss"),
+                O("110", "date style: mm-dd-yyyy"),
+                O("111", "date style: yyyy/mm/dd (Japan)"),
+                O("113", "date style: dd mon yyyy hh:mi:ss:mmm"),
+                O("114", "time style: hh:mi:ss:mmm"),
+                O("100", "date style: mon dd yyyy hh:miAM (default)"),
+                O("3", "date style: dd/mm/yy"),
+            },
+            ["TABLE HINT"] = new[]
+            {
+                O("NOLOCK", "read uncommitted data without shared locks (dirty reads)"),
+                O("READPAST", "skip locked rows"),
+                O("UPDLOCK", "take update locks, held until the end of the transaction"),
+                O("ROWLOCK", "use row locks"),
+                O("HOLDLOCK", "hold shared locks until the end of the transaction (SERIALIZABLE)"),
+                O("TABLOCK", "lock the whole table (shared)"),
+                O("TABLOCKX", "lock the whole table (exclusive)"),
+                O("PAGLOCK", "use page locks"),
+                O("XLOCK", "take exclusive locks"),
+                O("NOWAIT", "fail at once instead of waiting for a lock"),
+                O("INDEX(|)", "use this index"),
+                O("FORCESEEK", "use an index seek"),
+                O("FORCESCAN", "use a scan"),
+                O("READCOMMITTED", "READ COMMITTED for this table"),
+                O("READCOMMITTEDLOCK", "READ COMMITTED with locks even under read-committed snapshot"),
+                O("REPEATABLEREAD", "REPEATABLE READ for this table"),
+                O("SERIALIZABLE", "SERIALIZABLE for this table"),
+                O("SNAPSHOT", "SNAPSHOT for this table (memory-optimized tables)"),
+                O("NOEXPAND", "use the indexed view's index"),
+            },
+            ["QUERY HINT"] = new[]
+            {
+                O("RECOMPILE", "compile a new plan on every run"),
+                O("OPTIMIZE FOR UNKNOWN", "plan for average values instead of the sniffed parameters"),
+                O("MAXDOP 1", "maximum degree of parallelism"),
+                O("MAXRECURSION 0", "recursion limit of a recursive CTE (0 = none)"),
+                O("OPTIMIZE FOR (@| UNKNOWN)", "plan for an average value of one parameter"),
+                O("USE HINT ('DISABLE_PARAMETER_SNIFFING')", "ignore parameter values when compiling"),
+                O("USE HINT ('FORCE_LEGACY_CARDINALITY_ESTIMATION')", "use the pre-2014 cardinality estimator"),
+                O("FORCE ORDER", "join in the order written"),
+                O("HASH JOIN", "use hash joins"),
+                O("LOOP JOIN", "use nested-loop joins"),
+                O("MERGE JOIN", "use merge joins"),
+                O("HASH GROUP", "aggregate with hashing"),
+                O("ORDER GROUP", "aggregate by sorting"),
+                O("KEEPFIXED PLAN", "don't recompile when statistics change"),
+                O("FAST 10", "return the first rows quickly"),
+                O("MAX_GRANT_PERCENT = 10", "cap the memory grant"),
+                O("NO_PERFORMANCE_SPOOL", "no spool operators"),
+            },
+            ["OVER"] = new[]
+            {
+                O("PARTITION BY", "restart the window for each group"),
+                O("ORDER BY", "order of rows in the window"),
+            },
+            ["OVER PARTITION"] = new[] { O("ORDER BY", "order of rows in the window") },
+            ["OVER ORDER"] = WindowOrder(true),
+            ["OVER FRAME"] = WindowOrder(false),
+            ["SET"] = new[]
+            {
+                O("NOCOUNT ON", "don't send row counts"),
+                O("XACT_ABORT ON", "roll back the whole transaction on a run-time error"),
+                O("TRANSACTION ISOLATION LEVEL", "isolation level of the session"),
+                O("STATISTICS IO, TIME ON", "show reads and CPU/elapsed time per statement"),
+                O("STATISTICS IO ON", "show reads per statement"),
+                O("STATISTICS TIME ON", "show CPU and elapsed time"),
+                O("STATISTICS XML ON", "return the actual execution plan"),
+                O("IDENTITY_INSERT | ON", "allow explicit values in an identity column"),
+                O("ANSI_NULLS ON", "= NULL is never true (required for indexed views, filtered indexes)"),
+                O("QUOTED_IDENTIFIER ON", "double quotes delimit identifiers"),
+                O("ANSI_PADDING ON", "keep trailing blanks"),
+                O("ANSI_WARNINGS ON", "errors/warnings for divide by zero, truncation, NULL in aggregates"),
+                O("ARITHABORT ON", "end a query on overflow or divide by zero"),
+                O("CONCAT_NULL_YIELDS_NULL ON", "'a' + NULL is NULL"),
+                O("IMPLICIT_TRANSACTIONS OFF", "statements don't open transactions implicitly"),
+                O("DATEFORMAT dmy", "order of day, month, year in date strings"),
+                O("DATEFIRST 1", "first day of the week (1 = Monday)"),
+                O("LANGUAGE us_english", "session language (date names, formats)"),
+                O("LOCK_TIMEOUT 5000", "milliseconds to wait for a lock (-1 = forever)"),
+                O("DEADLOCK_PRIORITY LOW", "this session is the preferred deadlock victim"),
+                O("ROWCOUNT 0", "stop after n rows (0 = no limit)"),
+                O("NOEXEC ON", "compile without running"),
+                O("SHOWPLAN_XML ON", "return the estimated plan instead of running"),
+                O("CONTEXT_INFO 0x", "session context bytes"),
+            },
+            ["ON OFF"] = new[] { O("ON", "turn the option on"), O("OFF", "turn the option off") },
+            ["ISOLATION LEVEL"] = new[]
+            {
+                O("READ COMMITTED", "default: no dirty reads"),
+                O("READ UNCOMMITTED", "dirty reads, like NOLOCK on every table"),
+                O("REPEATABLE READ", "rows read can't change until the end of the transaction"),
+                O("SNAPSHOT", "consistent view as of the start of the transaction (needs ALLOW_SNAPSHOT_ISOLATION)"),
+                O("SERIALIZABLE", "no phantom rows: range locks"),
+            },
         };
+
+        private static StatementOption[] WindowOrder(bool direction)
+        {
+            var frames = new List<StatementOption>
+            {
+                O("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW", "running total frame"),
+                O("ROWS BETWEEN | PRECEDING AND CURRENT ROW", "moving window of n previous rows"),
+                O("ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING", "from this row to the end"),
+                O("ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING", "whole partition (LAST_VALUE)"),
+                O("RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW", "default frame: ties share a value"),
+            };
+            if (direction)
+            {
+                frames.Insert(0, O("DESC", "descending"));
+                frames.Insert(1, O("ASC", "ascending"));
+            }
+            return frames.ToArray();
+        }
+
+        private static StatementOption[] DateParts(bool extract)
+        {
+            var parts = new List<StatementOption>
+            {
+                O("DAY", "datepart: day (dd, d)"),
+                O("MONTH", "datepart: month (mm, m)"),
+                O("YEAR", "datepart: year (yy, yyyy)"),
+                O("HOUR", "datepart: hour (hh)"),
+                O("MINUTE", "datepart: minute (mi, n)"),
+                O("SECOND", "datepart: second (ss, s)"),
+                O("WEEK", "datepart: week (wk, ww)"),
+                O("QUARTER", "datepart: quarter (qq, q)"),
+                O("DAYOFYEAR", "datepart: day of the year (dy, y)"),
+                O("MILLISECOND", "datepart: millisecond (ms)"),
+                O("MICROSECOND", "datepart: microsecond (mcs)"),
+                O("NANOSECOND", "datepart: nanosecond (ns)"),
+            };
+            if (extract)
+            {
+                parts.Insert(7, O("WEEKDAY", "datepart: day of the week (dw, w)"));
+                parts.Add(O("ISO_WEEK", "datepart: ISO 8601 week (isowk, isoww)"));
+                parts.Add(O("TZOFFSET", "datepart: time zone offset in minutes (tz)"));
+            }
+            return parts.ToArray();
+        }
     }
 }

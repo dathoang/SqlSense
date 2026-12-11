@@ -108,6 +108,24 @@ SELECT * FROM dbo.Customers AS ⇥  →  suggests alias c
 * To get an alias whenever you pick a table: turn on Tools › Options › SqlSense › Suggestions › *Add table aliases*
   (`dbo.Customers c`); also turn on *Add AS before table aliases* to get `dbo.Customers AS c`.
 * In the column list / WHERE / ORDER BY: suggests columns of the tables in the statement, functions, variables, keywords.
+* First argument of `DATEDIFF` / `DATEADD` / `DATEDIFF_BIG` / `DATETRUNC` / `DATE_BUCKET` / `DATEPART` / `DATENAME`:
+  suggests date parts (`DATEDIFF(day` → `DAY`, not the `DAY()` function); `DATEPART` / `DATENAME` also offer `WEEKDAY`,
+  `ISO_WEEK`, `TZOFFSET`.
+* Other places where T-SQL expects a keyword or a fixed value instead of an expression:
+
+```sql
+CONVERT(⇥                                  -- data types (also TRY_CONVERT)
+CONVERT(varchar(10), OrderDate, ⇥          -- styles: 103 dd/mm/yyyy, 112 yyyymmdd, 120 yyyy-mm-dd hh:mi:ss …
+FROM dbo.Customers c WITH (⇥               -- table hints: NOLOCK, READPAST, UPDLOCK, ROWLOCK, INDEX() …
+… OPTION (⇥                                -- query hints: RECOMPILE, OPTIMIZE FOR UNKNOWN, MAXDOP 1 …
+ROW_NUMBER() OVER (⇥                       -- PARTITION BY, ORDER BY
+… OVER (PARTITION BY a ORDER BY b ⇥        -- DESC, ASC, ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW …
+SET ⇥                                      -- NOCOUNT ON, XACT_ABORT ON, STATISTICS IO, TIME ON … and variables
+SET TRANSACTION ISOLATION LEVEL ⇥          -- READ COMMITTED, READ UNCOMMITTED, SNAPSHOT …
+SET IDENTITY_INSERT ⇥                      -- tables, then ON / OFF
+COUNT(⇥                                    -- DISTINCT first (also SUM, AVG, MIN, MAX …)
+```
+
 * Type `c.` → only columns of the table aliased `c`; `dbo.` → objects in the schema; `TenDb.` → schemas.
 * Typing a complete name (for example `sys`) selects that name ahead of tables starting with it. A `.` only inserts a schema,
   database, alias or exactly the name just typed, never a table with an alias: `FROM sys.` keeps `sys.` and then lists system views.

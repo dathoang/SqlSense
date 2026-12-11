@@ -107,6 +107,24 @@ SELECT * FROM dbo.Customers AS ⇥  →  gợi ý alias c
 * Muốn chọn bảng là có alias luôn: bật Tools › Options › SqlSense › Suggestions › *Add table aliases*
   (`dbo.Customers c`); bật thêm *Add AS before table aliases* để được `dbo.Customers AS c`.
 * Trong danh sách cột / WHERE / ORDER BY: gợi ý cột của các bảng trong câu, hàm, biến, từ khoá.
+* Đối số đầu của `DATEDIFF` / `DATEADD` / `DATEDIFF_BIG` / `DATETRUNC` / `DATE_BUCKET` / `DATEPART` / `DATENAME`:
+  gợi ý đơn vị ngày giờ (`DATEDIFF(day` → `DAY`, không phải hàm `DAY()`); `DATEPART` / `DATENAME` có thêm `WEEKDAY`,
+  `ISO_WEEK`, `TZOFFSET`.
+* Các chỗ khác mà T-SQL cần từ khoá hoặc giá trị cố định chứ không phải biểu thức:
+
+```sql
+CONVERT(⇥                                  -- kiểu dữ liệu (cả TRY_CONVERT)
+CONVERT(varchar(10), OrderDate, ⇥          -- style: 103 dd/mm/yyyy, 112 yyyymmdd, 120 yyyy-mm-dd hh:mi:ss …
+FROM dbo.Customers c WITH (⇥               -- table hint: NOLOCK, READPAST, UPDLOCK, ROWLOCK, INDEX() …
+… OPTION (⇥                                -- query hint: RECOMPILE, OPTIMIZE FOR UNKNOWN, MAXDOP 1 …
+ROW_NUMBER() OVER (⇥                       -- PARTITION BY, ORDER BY
+… OVER (PARTITION BY a ORDER BY b ⇥        -- DESC, ASC, ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW …
+SET ⇥                                      -- NOCOUNT ON, XACT_ABORT ON, STATISTICS IO, TIME ON … và các biến
+SET TRANSACTION ISOLATION LEVEL ⇥          -- READ COMMITTED, READ UNCOMMITTED, SNAPSHOT …
+SET IDENTITY_INSERT ⇥                      -- bảng, sau đó ON / OFF
+COUNT(⇥                                    -- DISTINCT đứng đầu (cả SUM, AVG, MIN, MAX …)
+```
+
 * Gõ `c.` → chỉ cột của bảng có alias `c`; `dbo.` → các object trong schema; `TenDb.` → các schema.
 * Gõ trọn một tên (ví dụ `sys`) thì tên đó được chọn trước các bảng bắt đầu bằng nó. Dấu `.` chỉ chèn schema, database,
   alias hoặc đúng tên vừa gõ, không bao giờ chèn một bảng kèm alias: `FROM sys.` giữ nguyên `sys.` rồi liệt kê view hệ thống.

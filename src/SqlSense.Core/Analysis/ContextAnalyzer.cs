@@ -136,6 +136,9 @@ namespace SqlSense.Core.Analysis
         /// <summary>ALTER rather than DROP INDEX: ALL is an option.</summary>
         public bool AllowsAllIndexes { get; set; }
 
+        /// <summary>First argument of an aggregate that takes DISTINCT (COUNT(|, SUM(| …).</summary>
+        public bool AggregateArgument { get; set; }
+
         public bool HasQualifier => Qualifier.Count > 0;
     }
 
@@ -441,6 +444,10 @@ namespace SqlSense.Core.Analysis
             if (p < 0 || p < stmtStart && !ctx.HasQualifier) return ContextKind.Keyword;
             var prev = sig[p];
             if (prev.Text == ";") return ContextKind.Keyword;
+            var call = ClassifyCallArgument(sig, p, stmtStart, ctx);
+            if (call != null) return call.Value;
+            var set = ClassifySet(sig, p, stmtStart, ctx);
+            if (set != null) return set.Value;
             var maintenance = ClassifyMaintenance(sig, p, stmtStart, ctx);
             if (maintenance != null) return maintenance.Value;
             var security = ClassifySecurity(sig, p, stmtStart, ctx);

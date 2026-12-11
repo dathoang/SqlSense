@@ -425,6 +425,12 @@ namespace SqlSense.Core.Completion
             if (schema != null)
                 AddObjects(ctx, schema, items, o => o.Kind == DbObjectKind.ScalarFunction, null);
             AddKeywords(items, 8);
+            if (ctx.AggregateArgument)
+            {
+                // COUNT(|: DISTINCT is the likely first word.
+                items.RemoveAll(i => i.Kind == CompletionItemKind.Keyword && Ci.Equals(i.DisplayText, "DISTINCT"));
+                items.Add(new CompletionItem(Kw("DISTINCT"), Kw("DISTINCT"),CompletionItemKind.Keyword, "only distinct values") { Priority = -1 });
+            }
             if (ctx.ClauseKeyword == "(" || ctx.ClauseKeyword == "EXISTS" || ctx.ClauseKeyword == "IN")
                 AddSnippets(items, ctx);
         }
@@ -780,6 +786,7 @@ namespace SqlSense.Core.Completion
         {
             if (ctx.OptionList == "BACKUP TO") AddBackupFile(ctx, schema, items);
             if (ctx.OptionList == "RESTORE FROM") AddRecentBackups(ctx, schema, items);
+            if (ctx.OptionList == "SET") AddVariables(ctx, items, 50);
             if (!StatementOptions.Lists.TryGetValue(ctx.OptionList ?? "", out var list)) return;
             var priority = 0;
             foreach (var o in list)
