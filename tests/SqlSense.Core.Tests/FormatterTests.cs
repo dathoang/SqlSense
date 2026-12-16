@@ -143,6 +143,20 @@ namespace SqlSense.Core.Tests
         }
 
         [Theory]
+        [InlineData("select object_definition(1)", "SELECT OBJECT_DEFINITION(1)")]
+        [InlineData("select cast(a as char(2)), char(65)", "char(2)")]
+        [InlineData("declare @a nchar(3)", "nchar(3)")]
+        [InlineData("alter table T alter column Code char(2) not null", "Code char(2)")]
+        [InlineData("insert into Log (a) values (1)", "INTO Log (a)")]
+        [InlineData("create index IX on Log (a)", "Log (a)")]
+        [InlineData("select a from t join u on len(t.a) = 1", "ON LEN")]
+        [InlineData("select Log, Space from t", "Log,")]
+        public void Function_casing_leaves_types_tables_and_columns_alone(string sql, string expected)
+        {
+            Assert.Contains(expected, Fmt(sql));
+        }
+
+        [Theory]
         [InlineData("grant select, insert on dbo.T to bob; alter role r drop member bob; revoke select on schema::s from bob")]
         [InlineData("select 1 backup database Shop to disk = N'a.bak' with compression, stats = 10 restore database Shop from disk = N'a.bak' with move N'x' to N'y', replace dbcc checkdb (Shop) with no_infomsgs checkpoint")]
         [InlineData("select a.b, [weird name], @v, N'x' + 'y' from [dbo].[t] with (nolock) where a.b <> 1 and c >= 2 or d != 3")]
@@ -171,6 +185,8 @@ namespace SqlSense.Core.Tests
         [InlineData("select * from ph81 where so_ct in ('K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079', 'K000226079') and x not in (convert(int, 1), 22222222222, 33333333333, 44444444444, 55555555555, 66666666666)")]
         [InlineData("insert into dbo.SomeTable (col1, col2, col3, col4, col5, col21, col22, col23, col24, col25, col26, col27) select top (5) a.col1 as c1, col2, col3 x, col4, col5, col21, col22, col23, col24, col25, col26, col27 from tblB a where a.col1 = 1")]
         [InlineData("begin insert into dbo.SomeRatherLongTableName (FirstColumn, SecondColumn, ThirdColumn) values (case when @a = 1 then null else default end, (select max(x) from t), 3) -- note\nend")]
+        [InlineData("select j.id, g.value, log(2), hashbytes('SHA2_256', x) from openjson(@j) with (id int '$.id', name nvarchar(50)) j cross join generate_series(1, 10) g cross apply string_split(j.name, ',') s")]
+        [InlineData("insert into Log (Space, Sign) values (space(3), sign(-1)); create index IX on Log (Space); create table Log (Code char(2), N nchar(3))")]
         public void Formatting_never_changes_tokens_and_is_idempotent(string sql)
         {
             foreach (var f in new[] { _f, new SqlFormatter(PromptLike()) })

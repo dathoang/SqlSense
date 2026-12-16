@@ -224,7 +224,7 @@ namespace SqlSense.Core.Completion
 
         private static QuickInfo BuiltIn(string name, int start, int len)
         {
-            var f = SqlVocabulary.Functions.FirstOrDefault(x => Ci.Equals(x.Name, name));
+            var f = SqlVocabulary.FindFunction(name);
             if (f == null) return null;
             var info = new QuickInfo(start, len, "function", f.Signature);
             if (!string.IsNullOrEmpty(f.Description)) info.Lines.Add(f.Description);

@@ -1044,6 +1044,18 @@ namespace SqlSense.Core.Formatting
                 return w.Is("AS") && k + 1 < s - 1; // "AS alias (cols)" in derived tables
             }
 
+            /// <summary>
+            /// A table named like a function (Log, Space, Format …) with a column list after it: "INSERT INTO Log (a)",
+            /// "CREATE INDEX ix ON Log (a)". Its case is the user's.
+            /// </summary>
+            private bool IsDefinedName(int s)
+            {
+                var w = Sig(s - 1);
+                if (w == null) return false;
+                if (w.Is("ON")) return s >= 3 && _sig[s - 3].Is("INDEX");
+                return w.Is("INTO") || w.Is("INSERT") || w.Is("TABLE") || w.Is("WITH") || w.Is("VIEW") || w.Is("REFERENCES") || w.Is("INDEX");
+            }
+
             private static bool Adjacent(SqlToken a, SqlToken b) => a.End == b.Start;
 
             // ------------------------------------------------------------------
@@ -1060,9 +1072,10 @@ namespace SqlSense.Core.Formatting
                 {
                     var next = Sig(s + 1);
                     var prev = Sig(s - 1);
-                    if (next != null && next.Text == "(" && SqlVocabulary.FunctionNames.Contains(t.Text) && (prev == null || prev.Text != "."))
-                        return Apply(t.Text, _o.FunctionCase);
                     if (SqlVocabulary.IsDataType(t.Text) && IsTypePosition(s)) return Apply(t.Text, _o.DataTypeCase);
+                    if (next != null && next.Text == "(" && SqlVocabulary.FunctionNames.Contains(t.Text) && (prev == null || prev.Text != ".")
+                        && !IsDefinedName(s))
+                        return Apply(t.Text, _o.FunctionCase);
                     if (IsSoftKeyword(t, s)) return KeywordCase(t.Text);
                     if (_names != null && _names.TryGetValue(t.Text, out var defined)) return defined;
                 }

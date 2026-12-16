@@ -21,13 +21,13 @@ ORDER BY name;
 
 SELECT name, state, state_desc, recovery_model_desc, compatibility_level FROM sys.databases ORDER BY name;
 
-SELECT o.object_id, s.name, o.name, o.type, o.parent_object_id
+SELECT o.object_id, s.name, o.name, o.type, o.parent_object_id, o.is_ms_shipped
 FROM sys.all_objects AS o
 JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-WHERE o.type IN ('U', 'V', 'P', 'PC', 'FN', 'FS', 'IF', 'TF', 'FT', 'SN', 'TR')
-  AND (o.is_ms_shipped = 0 OR (@sys = 1 AND s.name IN ('sys', 'INFORMATION_SCHEMA') AND o.type IN ('V', 'IF', 'TF')))
+WHERE o.type IN ('U', 'V', 'P', 'PC', 'FN', 'FS', 'IF', 'TF', 'FT', 'SN', 'TR', 'X')
+  AND (o.is_ms_shipped = 0 OR (@sys = 1 AND o.type <> 'TR')) -- any schema: msdb's sysjobs, sp_start_job … are in dbo
 UNION ALL
-SELECT tt.type_table_object_id, s.name, tt.name, 'TT', 0
+SELECT tt.type_table_object_id, s.name, tt.name, 'TT', 0, CAST(0 AS bit)
 FROM sys.table_types AS tt
 JOIN sys.schemas AS s ON s.schema_id = tt.schema_id;
 
@@ -35,9 +35,8 @@ SELECT c.object_id, c.name, t.name, c.max_length, c.precision, c.scale, c.is_nul
 FROM sys.all_columns AS c
 JOIN sys.types AS t ON t.user_type_id = c.user_type_id
 JOIN sys.all_objects AS o ON o.object_id = c.object_id
-JOIN sys.schemas AS s ON s.schema_id = o.schema_id
 WHERE o.type IN ('U', 'V', 'IF', 'TF', 'FT')
-  AND (o.is_ms_shipped = 0 OR (@sys = 1 AND s.name IN ('sys', 'INFORMATION_SCHEMA')))
+  AND (o.is_ms_shipped = 0 OR @sys = 1)
 UNION ALL
 SELECT c.object_id, c.name, t.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed, c.column_id
 FROM sys.columns AS c
@@ -46,10 +45,10 @@ JOIN sys.table_types AS tt ON tt.type_table_object_id = c.object_id
 ORDER BY 1, 10;
 
 SELECT p.object_id, p.name, t.name, p.max_length, p.precision, p.scale, p.is_output, p.has_default_value, p.parameter_id
-FROM sys.parameters AS p
+FROM sys.all_parameters AS p
 JOIN sys.types AS t ON t.user_type_id = p.user_type_id
-JOIN sys.objects AS o ON o.object_id = p.object_id
-WHERE p.parameter_id > 0 AND o.is_ms_shipped = 0
+JOIN sys.all_objects AS o ON o.object_id = p.object_id
+WHERE p.parameter_id > 0 AND (o.is_ms_shipped = 0 OR @sys = 1)
 ORDER BY 1, 9;
 
 SELECT fk.object_id, fk.name, ps.name, pt.name, rs.name, rt.name, pc.name, rc.name, fkc.constraint_column_id
@@ -66,14 +65,14 @@ ORDER BY 1, 9;
 SELECT i.object_id, i.index_id, i.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_disabled
 FROM sys.indexes AS i
 JOIN sys.objects AS o ON o.object_id = i.object_id
-WHERE i.name IS NOT NULL AND o.is_ms_shipped = 0 AND o.type IN ('U', 'V')
+WHERE i.name IS NOT NULL AND (o.is_ms_shipped = 0 OR @sys = 1) AND o.type IN ('U', 'V')
 ORDER BY 1, 2;
 
 SELECT ic.object_id, ic.index_id, c.name, ic.is_included_column
 FROM sys.index_columns AS ic
 JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 JOIN sys.objects AS o ON o.object_id = ic.object_id
-WHERE o.is_ms_shipped = 0 AND o.type IN ('U', 'V')
+WHERE (o.is_ms_shipped = 0 OR @sys = 1) AND o.type IN ('U', 'V')
 ORDER BY 1, 2, ic.is_included_column, ic.key_ordinal, ic.index_column_id;
 
 SELECT name, type_desc, physical_name, CAST(size AS bigint) * 8 / 1024 FROM sys.database_files ORDER BY file_id;";
@@ -116,7 +115,7 @@ ORDER BY bs.backup_finish_date DESC;";
                     {
                         var kind = Kind(r.GetString(3).Trim());
                         if (kind == null) continue;
-                        var obj = schema.Add(new DbObject(r.GetString(1), r.GetString(2), kind.Value));
+                        var obj = schema.Add(new DbObject(r.GetString(1), r.GetString(2), kind.Value) { IsSystem = r.GetBoolean(5) });
                         byId[r.GetInt32(0)] = obj;
                         if (kind == DbObjectKind.Trigger) triggerParents.Add((obj, r.GetInt32(4)));
                     }
@@ -371,7 +370,8 @@ ORDER BY 1, 10;";
                 case "U": return DbObjectKind.Table;
                 case "V": return DbObjectKind.View;
                 case "P":
-                case "PC": return DbObjectKind.Procedure;
+                case "PC":
+                case "X": return DbObjectKind.Procedure;
                 case "FN":
                 case "FS": return DbObjectKind.ScalarFunction;
                 case "IF":

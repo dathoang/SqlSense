@@ -163,6 +163,9 @@ namespace SqlSense.Core.Schema
         public string Schema { get; }
         public string Name { get; }
         public DbObjectKind Kind { get; }
+
+        /// <summary>Ships with SQL Server (is_ms_shipped): sys.sp_rename, msdb.dbo.sp_start_job …</summary>
+        public bool IsSystem { get; set; }
         public List<DbColumn> Columns { get; } = new List<DbColumn>();
         public List<DbParameter> Parameters { get; } = new List<DbParameter>();
 

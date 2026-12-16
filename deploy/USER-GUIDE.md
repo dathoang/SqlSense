@@ -220,6 +220,21 @@ EXEC usp_get⇥
 EXEC dbo.usp_GetOrders @CustomerID = 0, @From = SYSDATETIME()
 ```
 
+System procedures are suggested too, below your own: `EXEC sp_ren⇥` → `EXEC sys.sp_rename`, `EXEC sys.⇥`, `EXEC msdb.dbo.sp_start⇥`.
+Only the name is inserted, because most of their parameters are optional; the item's description and the hover tooltip list the
+parameters (extended procedures such as `sp_executesql` publish none).
+
+Other things that ship with SQL Server:
+
+* **Built-in functions** in expressions (`SERVERPROPERTY`, `OBJECT_DEFINITION`, `HASHBYTES`, `@@PROCID` …), with their syntax.
+* **Built-in table functions** after `FROM`, `JOIN` and `APPLY`: `STRING_SPLIT`, `OPENJSON`, `GENERATE_SERIES`, `OPENROWSET` …
+  Their columns are suggested too, including those of `OPENJSON(…) WITH (…)`.
+* **msdb's tables and views**: `SELECT * FROM msdb.dbo.sysjobs⇥`, `backupset`, `sysjobhistory` …
+* **System functions**: `sys.fn_varbintohexstr`, `msdb.dbo.agent_datetime` …
+
+To hide system procedures, views, tables and functions (not the built-in functions), turn off
+Tools › Options › SqlSense › **Include system objects**.
+
 Tables in other databases or on linked servers work too: in `INSERT INTO DbA.dbo.⇥`, picking a table gives the column list and
 `VALUES`. Long lists (an `INSERT INTO … (…)` line over 80 characters) are wrapped the same way as when formatting (see 3.3):
 

@@ -139,7 +139,7 @@ namespace SqlSense.Core.Completion
                         break;
                     case ContextKind.Variable:
                         AddVariables(ctx, items, 0);
-                        foreach (var f in SqlVocabulary.Functions.Where(f => f.Name.StartsWith("@@", StringComparison.Ordinal)))
+                        foreach (var f in SqlVocabulary.Functions.Concat(SqlVocabulary.MoreFunctions).Where(f => f.Name.StartsWith("@@", StringComparison.Ordinal)))
                             items.Add(new CompletionItem(f.Name, f.Name, CompletionItemKind.Function, f.Signature + " — " + f.Description) { Priority = 5 });
                         break;
                 }
@@ -181,6 +181,13 @@ namespace SqlSense.Core.Completion
             // After JOIN, tables with a foreign key to one already in the query come first.
             var related = ctx.ClauseKeyword == "JOIN" ? JoinConditions.RelatedObjects(ctx.TablesInScope, schema) : null;
             AddObjects(ctx, schema, items, o => kinds.Contains(o.Kind), null, related);
+            if (kinds.Contains(DbObjectKind.TableFunction))
+                foreach (var f in SqlVocabulary.TableFunctions)
+                {
+                    var item = TableItem(ctx, f.Name, f.Name + "()", CompletionItemKind.TableFunction, f.Signature + " — " + f.Description, 15, null);
+                    item.CaretOffset = f.Name.Length + 1;
+                    items.Add(item);
+                }
             AddSchemas(schema, items);
             AddDatabasesAndServers(schema, items);
         }
@@ -196,7 +203,9 @@ namespace SqlSense.Core.Completion
                 var qualify = onlySchema == null && (Options.AlwaysQualifySchema || !Ci.Equals(o.Schema, schema.DefaultSchema));
                 var name = qualify ? Quote(o.Schema) + "." + Quote(o.Name) : Quote(o.Name);
                 var display = onlySchema == null ? o.Schema + "." + o.Name : o.Name;
-                var priority = Ci.Equals(o.Schema, schema.DefaultSchema) ? 10 : 11;
+                // Well over a thousand routines ship with the server: list them after the user's own objects, schemas and databases.
+                var systemProcedure = o.IsSystem && o.Kind == DbObjectKind.Procedure;
+                var priority = systemProcedure || o.IsSystem && o.Kind == DbObjectKind.ScalarFunction ? 30 : Ci.Equals(o.Schema, schema.DefaultSchema) ? 10 : 11;
 
                 CompletionItem item;
                 if (ctx.Kind == ContextKind.ObjectName)
@@ -208,7 +217,9 @@ namespace SqlSense.Core.Completion
                 {
                     case DbObjectKind.Procedure:
                         item = new CompletionItem(display, name, CompletionItemKind.Procedure, DescribeRoutine(o)) { Priority = priority };
-                        if (Options.ExecGeneratesParameters && ctx.Kind == ContextKind.Procedure && o.Parameters.Count > 0)
+                        // Not for system procedures: most of their parameters are optional, the catalog doesn't say which, and
+                        // passing them all fails (sp_start_job takes @job_name or @job_id, not both).
+                        if (Options.ExecGeneratesParameters && ctx.Kind == ContextKind.Procedure && o.Parameters.Count > 0 && !systemProcedure)
                             item.InsertText = name + " " + ExecParameters(o, ctx.LineIndent);
                         break;
                     case DbObjectKind.ScalarFunction:
@@ -239,9 +250,10 @@ namespace SqlSense.Core.Completion
         {
             switch (keyword)
             {
-                case "PROCEDURE": return o => o.Kind == DbObjectKind.Procedure;
-                case "FUNCTION": return o => o.Kind == DbObjectKind.ScalarFunction || o.Kind == DbObjectKind.TableFunction;
-                case "VIEW": return o => o.Kind == DbObjectKind.View;
+                // ALTER / DROP: system objects can't be.
+                case "PROCEDURE": return o => o.Kind == DbObjectKind.Procedure && !o.IsSystem;
+                case "FUNCTION": return o => (o.Kind == DbObjectKind.ScalarFunction || o.Kind == DbObjectKind.TableFunction) && !o.IsSystem;
+                case "VIEW": return o => o.Kind == DbObjectKind.View && !o.IsSystem;
                 case "TRIGGER": return o => o.Kind == DbObjectKind.Trigger;
                 case "OBJECT": return o => o.Kind != DbObjectKind.Trigger;
                 default: return o => false;
@@ -413,15 +425,8 @@ namespace SqlSense.Core.Completion
             }
             AddVariables(ctx, items, 2);
             RankComparedVariables(ctx, schema, items);
-            foreach (var f in SqlVocabulary.Functions)
-            {
-                var insert = f.NeedsParens ? f.Name + "()" : f.Name;
-                items.Add(new CompletionItem(f.Name, insert, CompletionItemKind.Function, f.Signature + " — " + f.Description)
-                {
-                    Priority = 6,
-                    CaretOffset = f.NeedsParens ? insert.Length - 1 : -1,
-                });
-            }
+            AddFunctions(items, SqlVocabulary.Functions, 6);
+            AddFunctions(items, SqlVocabulary.MoreFunctions, 9); // after the keywords (8)
             if (schema != null)
                 AddObjects(ctx, schema, items, o => o.Kind == DbObjectKind.ScalarFunction, null);
             AddKeywords(items, 8);
@@ -433,6 +438,19 @@ namespace SqlSense.Core.Completion
             }
             if (ctx.ClauseKeyword == "(" || ctx.ClauseKeyword == "EXISTS" || ctx.ClauseKeyword == "IN")
                 AddSnippets(items, ctx);
+        }
+
+        private static void AddFunctions(List<CompletionItem> items, IEnumerable<BuiltInFunction> functions, int priority)
+        {
+            foreach (var f in functions)
+            {
+                var insert = f.NeedsParens ? f.Name + "()" : f.Name;
+                items.Add(new CompletionItem(f.Name, insert, CompletionItemKind.Function, f.Signature + " — " + f.Description)
+                {
+                    Priority = priority,
+                    CaretOffset = f.NeedsParens ? insert.Length - 1 : -1,
+                });
+            }
         }
 
         /// <summary>

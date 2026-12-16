@@ -166,7 +166,7 @@
     "sqlSense.suggestions.includeSystemObjects": {
       "type": "boolean",
       "title": "Include system objects",
-      "description": "Suggest sys.* and INFORMATION_SCHEMA views.",
+      "description": "Suggest objects that ship with SQL Server: sys.* and INFORMATION_SCHEMA views, system procedures and functions (sys.sp_rename), and msdb's tables and procedures (msdb.dbo.sysjobs, msdb.dbo.sp_start_job).",
       "default": true,
       "migration": { "pass": { "input": { "store": "VsUserSettingsRegistry", "path": "DialogPage\\SqlSense.Settings.OptionsPage\\IncludeSystemObjects" }, "mode": "oneTimeFromLegacy" } }
     },

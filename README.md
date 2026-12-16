@@ -57,7 +57,10 @@ binaries are used. The parser is Microsoft's open-source `Microsoft.SqlServer.Tr
 - `INSERT INTO` + table inserts the column list (no identity/computed columns) and a typed `VALUES` template, also for
   tables in another database or on a linked server (`INSERT INTO OtherDb.dbo.`). Long lists are wrapped like the
   formatter writes them.
-- `EXEC` + procedure inserts its parameters with typed defaults.
+- `EXEC` + procedure inserts its parameters with typed defaults. System procedures (`sys.sp_rename`, `msdb.dbo.sp_start_job`)
+  are listed after your own and insert just the name.
+- Built-in functions with their syntax; `STRING_SPLIT`, `OPENJSON`, `GENERATE_SERIES` … after `FROM`/`JOIN`/`APPLY`, with
+  their columns (also `OPENJSON … WITH (…)`); system functions and msdb's tables (option: Include system objects).
 - `ALTER PROCEDURE` / `FUNCTION` / `VIEW` / `TRIGGER` lists objects of that kind (also after `DROP … [IF EXISTS]` and
   `CREATE OR ALTER`); in an empty batch, picking one after `ALTER` loads its definition in the background and replaces
   the statement with it (CREATE → ALTER). `CREATE TRIGGER t ON ` lists tables and views.

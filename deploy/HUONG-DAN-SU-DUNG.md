@@ -219,6 +219,21 @@ EXEC usp_get⇥
 EXEC dbo.usp_GetOrders @CustomerID = 0, @From = SYSDATETIME()
 ```
 
+Procedure hệ thống cũng được gợi ý, xếp sau procedure của bạn: `EXEC sp_ren⇥` → `EXEC sys.sp_rename`, `EXEC sys.⇥`,
+`EXEC msdb.dbo.sp_start⇥`. SqlSense chỉ chèn tên vì phần lớn tham số của chúng là tùy chọn; phần mô tả của gợi ý và tooltip khi
+rê chuột liệt kê các tham số (extended procedure như `sp_executesql` không công bố tham số).
+
+Những thứ khác có sẵn trong SQL Server:
+
+* **Hàm dựng sẵn** trong biểu thức (`SERVERPROPERTY`, `OBJECT_DEFINITION`, `HASHBYTES`, `@@PROCID` …), kèm cú pháp.
+* **Hàm trả về bảng** sau `FROM`, `JOIN` và `APPLY`: `STRING_SPLIT`, `OPENJSON`, `GENERATE_SERIES`, `OPENROWSET` …
+  Cột của chúng cũng được gợi ý, kể cả cột khai báo trong `OPENJSON(…) WITH (…)`.
+* **Bảng và view của msdb**: `SELECT * FROM msdb.dbo.sysjobs⇥`, `backupset`, `sysjobhistory` …
+* **Function hệ thống**: `sys.fn_varbintohexstr`, `msdb.dbo.agent_datetime` …
+
+Muốn ẩn procedure, view, bảng và function hệ thống (không gồm hàm dựng sẵn), tắt
+Tools › Options › SqlSense › **Include system objects**.
+
 Bảng ở database khác hoặc linked server cũng được: `INSERT INTO DbA.dbo.⇥` chọn bảng là có danh sách cột và
 `VALUES`. Danh sách dài (dòng `INSERT INTO … (…)` vượt 80 ký tự) được ngắt dòng giống khi định dạng (xem 3.3):
 

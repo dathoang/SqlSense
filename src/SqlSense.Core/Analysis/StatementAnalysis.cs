@@ -414,7 +414,7 @@ namespace SqlSense.Core.Analysis
                 if (sel >= 0) r.Stars = BodyStars(sig, j, sel, close - 1, stars);
                 next = close + 1;
             }
-            else if (t.IsName || t.Kind == TokenKind.Variable)
+            else if (t.IsName || t.Kind == TokenKind.Variable || t.Kind == TokenKind.Keyword && SqlVocabulary.FindTableFunction(t.Text) != null)
             {
                 var parts = new List<string> { t.Unquoted };
                 var k = j + 1;
@@ -434,6 +434,22 @@ namespace SqlSense.Core.Analysis
                 {
                     var close = MatchingParen(sig, k);
                     k = close < 0 ? end + 1 : close + 1;
+                    var builtIn = parts.Count == 1 ? SqlVocabulary.FindTableFunction(parts[0]) : null;
+                    if (builtIn != null)
+                    {
+                        r.LocalColumns = builtIn.Columns?.ToList();
+                        // OPENJSON(@j) WITH (id int '$.id', …) j: the schema replaces the default columns.
+                        if (k + 1 <= end && sig[k].Is("WITH") && sig[k + 1].Text == "("
+                            && (Ci.Equals(builtIn.Name, "OPENJSON") || Ci.Equals(builtIn.Name, "OPENXML")))
+                        {
+                            close = MatchingParen(sig, k + 1);
+                            if (close >= 0 && close <= end)
+                            {
+                                r.LocalColumns = RowsetColumns(sig, k + 1, close);
+                                k = close + 1;
+                            }
+                        }
+                    }
                 }
                 next = k;
             }
@@ -451,6 +467,20 @@ namespace SqlSense.Core.Analysis
                 next = a + 1;
             }
             return r;
+        }
+
+        /// <summary>Column names of "(id int '$.id', name nvarchar(50), …)": the first word of each item.</summary>
+        private static List<string> RowsetColumns(List<SqlToken> sig, int open, int close)
+        {
+            var names = new List<string>();
+            var depth = 0;
+            for (var k = open; k < close; k++)
+            {
+                if (sig[k].Text == "(") depth++;
+                else if (sig[k].Text == ")") depth--;
+                if (depth == 1 && (k == open || sig[k].Text == ",") && sig[k + 1].IsName) names.Add(sig[k + 1].Unquoted);
+            }
+            return names;
         }
 
         /// <summary>CTE definitions at the head of a statement: WITH a (cols) AS (...), b AS (...).</summary>
