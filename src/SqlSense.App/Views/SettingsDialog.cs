@@ -106,13 +106,6 @@ namespace SqlSense.App.Views
             left.Children.Add(Number("general", "schemaCacheMinutes", "Keep metadata for (minutes)", settings.SchemaCacheMinutes, 1, 100_000));
             left.Children.Add(Caption("Results"));
             left.Children.Add(Number(SettingsFile.AppSection, "maxRows", "Rows kept per result", maxRows, 1, int.MaxValue));
-            if (rendering)
-            {
-                left.Children.Add(Caption("Display"));
-                left.Children.Add(Rendering(renderingNow));
-                left.Children.Add(RenderingNote());
-            }
-
             var right = Column();
             right.Children.Add(Caption("Formatting"));
             right.Children.Add(Choice("formatting", "keywordCase", "Keywords", format.KeywordCase.ToString()));
@@ -168,6 +161,17 @@ namespace SqlSense.App.Views
 
             var root = new StackPanel { Margin = new Thickness(Ui.Space4), Spacing = Ui.Space4 };
             root.Children.Add(columns);
+            if (rendering)
+            {
+                // Under both columns: its note needs the width.
+                var display = new StackPanel { Spacing = Ui.Space1 };
+                display.Children.Add(Caption("Display"));
+                var choice = Rendering(renderingNow);
+                choice.HorizontalAlignment = HorizontalAlignment.Left;
+                display.Children.Add(choice);
+                display.Children.Add(RenderingNote());
+                root.Children.Add(display);
+            }
             root.Children.Add(_status);
             root.Children.Add(buttons);
             Content = root;
@@ -234,11 +238,13 @@ namespace SqlSense.App.Views
 
         private TextBlock RenderingNote()
         {
-            var text = "Takes effect the next time the app starts. Software rendering uses roughly 75 MB less memory, but draws on the processor instead of the graphics card.";
-            if (_renderingEnvironment != null)
-                text += $" {RenderingSetting.EnvironmentVariable}={_renderingEnvironment} is set in the environment and wins over this choice.";
+            // The way back is always said: a back-end that fails at start-up leaves this dialog out of reach.
+            var text = "Takes effect the next time the app starts. Software uses less memory and draws on the processor.\n" +
+                (_renderingEnvironment != null
+                    ? $"{RenderingSetting.EnvironmentVariable}={_renderingEnvironment} is set in the environment and wins over this choice (\"auto\" there undoes any choice)."
+                    : $"If the app then fails to start: run it with {RenderingSetting.EnvironmentVariable}=auto, or take \"rendering\" out of settings.json.");
             RenderingNoteText = text;
-            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = Ui.Small, Opacity = Ui.Muted, MaxWidth = 330, HorizontalAlignment = HorizontalAlignment.Left };
+            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = Ui.Small, Opacity = Ui.Muted, MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
         }
 
         /// <summary>The note under the rendering choice; null when the choice isn't offered.</summary>

@@ -38,14 +38,17 @@ namespace SqlSense.App
         public static AppBuilder BuildAvaloniaApp()
         {
             var builder = AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
-            // Only X11 has the choice, and only there is the settings file read this early (the self-check included:
-            // it runs with the user's settings).
-            if (!RenderingSetting.Applies) return builder;
-            var rendering = X11Rendering(RenderingSetting.Effective(
-                Environment.GetEnvironmentVariable(RenderingSetting.EnvironmentVariable),
-                RenderingSetting.InFile(SettingsFile.DefaultPath)));
+            var rendering = Rendering(RenderingSetting.Applies, Environment.GetEnvironmentVariable(RenderingSetting.EnvironmentVariable), () => SettingsFile.DefaultPath);
             return rendering == null ? builder : builder.With(new X11PlatformOptions { RenderingMode = rendering });
         }
+
+        /// <summary>
+        /// What the window is drawn with, null for Avalonia's own choice: the environment variable, else the settings
+        /// file (the self-check included: it runs with the user's settings). Only X11 has the choice, and only there
+        /// is the file read this early. Never throws: <paramref name="settingsPath"/> is asked for inside the guard.
+        /// </summary>
+        internal static X11RenderingMode[] Rendering(bool applies, string environment, Func<string> settingsPath) =>
+            applies ? X11Rendering(RenderingSetting.Effective(environment, RenderingSetting.InFile(settingsPath))) : null;
 
         /// <summary>
         /// software|glx|egl|vulkan (Linux; "rendering" in the settings, or SQLSENSE_RENDERING, which wins): how the

@@ -110,6 +110,12 @@ namespace SqlSense.App.Views
         /// </summary>
         public event Action<ResultSet, Task<string>> OpenScript;
 
+        /// <summary>
+        /// Writes the text of a script that was asked for; null: on a pool thread. The tests put their own here, to
+        /// decide when the text arrives.
+        /// </summary>
+        internal Func<Func<string>, Task<string>> ScriptSource { get; set; }
+
         private readonly List<GridView> _views = new List<GridView>();
 
         public void AddResult(ResultSet set)
@@ -650,7 +656,8 @@ namespace SqlSense.App.Views
                 var script = _owner.Script;
                 // Said now, with the text still being written: whoever opens it settles at this moment what the
                 // script is for, not when it arrives (another run may have filled this view by then).
-                _owner.OpenScript?.Invoke(_set, Task.Run(() => ResultExport.InsertScript(_set, rows, script, _index)));
+                Func<string> write = () => ResultExport.InsertScript(_set, rows, script, _index);
+                _owner.OpenScript?.Invoke(_set, _owner.ScriptSource?.Invoke(write) ?? Task.Run(write));
             }
 
             private Task SaveAsync(bool xlsx) => _owner.SaveAsync(async () =>

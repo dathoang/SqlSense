@@ -114,7 +114,7 @@ namespace SqlSense.App.Tests
             // No file; a folder where the file should be; no path at all; a path that can't be one.
             Assert.Equal("auto", RenderingSetting.InFile(files.Settings));
             Assert.Equal("auto", RenderingSetting.InFile(Path.GetDirectoryName(files.Settings)));
-            Assert.Equal("auto", RenderingSetting.InFile(null));
+            Assert.Equal("auto", RenderingSetting.InFile((string)null));
             Assert.Equal("auto", RenderingSetting.InFile(""));
             Assert.Equal("auto", RenderingSetting.InFile("a\0b"));
             File.WriteAllBytes(files.Settings, new byte[] { 0xFF, 0xFE, 0x00, 0x7B });
@@ -122,12 +122,43 @@ namespace SqlSense.App.Tests
         }
 
         [Fact]
-        public void The_settings_file_is_next_to_the_connections()
+        public void A_settings_path_that_cannot_be_worked_out_is_no_setting()
         {
-            Assert.Equal(
-                Path.Combine(Path.GetDirectoryName(SqlSense.Data.Connections.ConnectionStore.DefaultPath), "settings.json"),
-                SettingsFile.DefaultPath);
-            Assert.Equal(SettingsFile.DefaultPath, AppState.DefaultSettingsPath);
+            // SQLSENSE_CONNECTIONS=/ has no folder to put settings.json in: Path.Combine(null, …) throws.
+            Assert.Throws<ArgumentNullException>(() => Path.Combine(Path.GetDirectoryName("/"), "settings.json"));
+            Assert.Equal("auto", RenderingSetting.InFile(() => Path.Combine(Path.GetDirectoryName("/"), "settings.json")));
+            Assert.Equal("auto", RenderingSetting.InFile(() => throw new InvalidOperationException()));
+            Assert.Equal("auto", RenderingSetting.InFile((Func<string>)null));
+            Assert.Equal(new[] { X11RenderingMode.Software }, Program.Rendering(true, "software", () => throw new ArgumentNullException()));
+            Assert.Null(Program.Rendering(true, null, () => throw new ArgumentNullException()));
+        }
+
+        [Fact]
+        public void Start_up_takes_the_environment_first_then_the_file_and_only_where_it_applies()
+        {
+            using var files = new TempFiles();
+            Func<string> path = () => files.Settings;
+            var egl = new[] { X11RenderingMode.Egl, X11RenderingMode.Software };
+            var software = new[] { X11RenderingMode.Software };
+
+            // No file yet.
+            Assert.Null(Program.Rendering(true, null, path));
+            Assert.Equal(egl, Program.Rendering(true, "egl", path));
+
+            File.WriteAllText(files.Settings, "{ \"app\": { \"rendering\": \"software\" } }");
+            Assert.Equal(software, Program.Rendering(true, null, path));
+            Assert.Equal(software, Program.Rendering(true, "fast", path));
+            // Swapped, this would be software.
+            Assert.Equal(egl, Program.Rendering(true, "egl", path));
+            Assert.Null(Program.Rendering(true, "auto", path));
+
+            File.WriteAllText(files.Settings, "{ \"app\": { \"rendering\": \"egl\" } }");
+            Assert.Equal(software, Program.Rendering(true, "software", path));
+            Assert.Equal(egl, Program.Rendering(true, "", path));
+
+            // Off Linux nothing is chosen, and the file isn't even looked for.
+            Assert.Null(Program.Rendering(false, "software", path));
+            Assert.Null(Program.Rendering(false, null, () => throw new InvalidOperationException("asked")));
         }
 
         [Fact]
@@ -162,7 +193,12 @@ namespace SqlSense.App.Tests
             Assert.Equal(RenderingSetting.Values.Length, Box(dialog).ItemCount);
             Assert.Equal(0, Box(dialog).SelectedIndex);
             Assert.Contains("next time the app starts", dialog.RenderingNoteText);
-            Assert.DoesNotContain(RenderingSetting.EnvironmentVariable, dialog.RenderingNoteText);
+            // The way back, for a choice that keeps the app from starting; two lines, no more.
+            Assert.Contains("SQLSENSE_RENDERING=auto", dialog.RenderingNoteText);
+            Assert.Contains("\"rendering\" out of settings.json", dialog.RenderingNoteText);
+            Assert.Equal(2, dialog.RenderingNoteText.Split('\n').Length);
+            Assert.DoesNotContain("wins", dialog.RenderingNoteText);
+            Assert.DoesNotContain("MB", dialog.RenderingNoteText);
             Box(dialog).SelectedIndex = 1;
             dialog.Save();
             Assert.True(dialog.Saved);
@@ -234,7 +270,9 @@ namespace SqlSense.App.Tests
             using var files = new TempFiles();
             var dialog = new SettingsDialog(files.Load(), rendering: true, renderingEnvironment: " GLX ");
             dialog.Show();
-            Assert.Contains("SQLSENSE_RENDERING=glx", dialog.RenderingNoteText);
+            Assert.Contains("SQLSENSE_RENDERING=glx is set", dialog.RenderingNoteText);
+            Assert.Contains("\"auto\" there", dialog.RenderingNoteText);
+            Assert.Equal(2, dialog.RenderingNoteText.Split('\n').Length);
             // The file's value is what is shown and changed, not the environment's.
             Assert.Equal(0, Box(dialog).SelectedIndex);
             Box(dialog).SelectedIndex = 1;
@@ -245,7 +283,7 @@ namespace SqlSense.App.Tests
 
             // A value it doesn't know decides nothing, so nothing is said about it.
             dialog = new SettingsDialog(files.Load(), rendering: true, renderingEnvironment: "fast");
-            Assert.DoesNotContain("SQLSENSE_RENDERING", dialog.RenderingNoteText);
+            Assert.DoesNotContain("is set", dialog.RenderingNoteText);
         }
 
         [AvaloniaFact]

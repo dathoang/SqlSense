@@ -44,11 +44,14 @@ namespace SqlSense.App
         /// The value in the settings file, for start-up: <see cref="Auto"/> for a file that is missing, can't be read or
         /// isn't settings (the app says what is wrong with it once it is up). Never throws.
         /// </summary>
-        public static string InFile(string settingsPath)
+        public static string InFile(string settingsPath) => InFile(() => settingsPath);
+
+        /// <summary>The same, for a path that is itself worked out (from the environment), which can fail as well.</summary>
+        public static string InFile(Func<string> settingsPath)
         {
             try
             {
-                return In(SettingsFile.Read(settingsPath, out _)[SettingsFile.AppSection] as JsonObject);
+                return In(SettingsFile.Read(settingsPath(), out _)[SettingsFile.AppSection] as JsonObject);
             }
             catch (Exception)
             {
