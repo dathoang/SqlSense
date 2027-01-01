@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using SqlSense.Core.Lexing;
 
@@ -55,8 +54,8 @@ namespace SqlSense.Core.Language
     /// only from an edited line onward; <see cref="ClassifyLine"/> does the full work for a line on screen.
     /// <para>
     /// The scanner is hand-written instead of the ScriptDom lexer (<see cref="SqlLexer"/>) because that one cannot
-    /// start in the middle of a comment or a string and costs far more per call; which words are reserved keywords is
-    /// still asked of it (once per word, then remembered), so the two cannot drift apart.
+    /// start in the middle of a comment or a string and costs far more per call; which words are reserved is still
+    /// what the lexer says (<see cref="SqlVocabulary.IsReservedWord"/>), so the two cannot drift apart.
     /// </para>
     /// <para>
     /// Words the lexer calls identifiers (OUTPUT, TRY, APPLY, ROWS …) are keywords only where the tokens next to them
@@ -322,7 +321,7 @@ namespace SqlSense.Core.Language
         private static void Classify(string line, List<Token> tokens, List<ClassifiedSpan> spans)
         {
             // Comments say nothing about what is next to what: the neighbours of a word are found without them.
-            var context = new LineContext(line, tokens);
+            var context = tokens.Exists(t => t.Kind == Tok.Word) ? new LineContext(line, tokens) : null;
             for (var k = 0; k < tokens.Count; k++)
             {
                 var t = tokens[k];
@@ -361,17 +360,56 @@ namespace SqlSense.Core.Language
             }
         }
 
+        /// <summary>
+        /// How far a word looks along its line for what decides it (a closing parenthesis, ROWS after OFFSET …): far
+        /// enough for any statement a person writes, and a bound on the work for a line of a hundred thousand tokens.
+        /// </summary>
+        private const int MaxLook = 256;
+
         /// <summary>A line's tokens, with the questions a word asks about its neighbours.</summary>
-        private readonly struct LineContext
+        private sealed class LineContext
         {
             private readonly string _line;
             private readonly List<Token> _tokens;
+            private bool _facts;
+            private int _firstSelect = int.MaxValue, _firstPaging = int.MaxValue, _firstDeclare = int.MaxValue, _lastRowSource = -1;
 
             public LineContext(string line, List<Token> tokens)
             {
                 _line = line;
                 _tokens = tokens;
             }
+
+            /// <summary>Where the words are that others on the line depend on: one pass, the first time one is asked for.</summary>
+            private void Facts()
+            {
+                if (_facts) return;
+                _facts = true;
+                for (var k = 0; k < _tokens.Count; k++)
+                {
+                    if (_tokens[k].Kind != Tok.Word) continue;
+                    if (_firstSelect == int.MaxValue && IsWord(k, "SELECT")) _firstSelect = k;
+                    else if (_firstPaging == int.MaxValue && IsAnyWord(k, "OFFSET", "FETCH")) _firstPaging = k;
+                    else if (_firstDeclare == int.MaxValue && IsAnyWord(k, "DECLARE", "PROCEDURE", "PROC", "FUNCTION")) _firstDeclare = k;
+                    else if (IsAnyWord(k, "inserted", "deleted") && IsChar(Step(k, 1), '.')) _lastRowSource = k;
+                }
+            }
+
+            /// <summary>SELECT comes before token k on the line.</summary>
+            public bool SelectBefore(int k) { Facts(); return _firstSelect < k; }
+
+            /// <summary>OFFSET or FETCH comes before token k.</summary>
+            public bool PagingBefore(int k) { Facts(); return _firstPaging < k; }
+
+            /// <summary>DECLARE, or the header of a procedure or function, comes before token k.</summary>
+            public bool DeclareBefore(int k) { Facts(); return _firstDeclare < k; }
+
+            /// <summary>"inserted." or "deleted." comes after token k.</summary>
+            public bool RowSourceAfter(int k) { Facts(); return _lastRowSource > k; }
+
+            public int Count => _tokens.Count;
+
+            public int Start(int k) => _tokens[k].Start;
 
             public string Text(int k) => _line.Substring(_tokens[k].Start, _tokens[k].Length);
 
@@ -432,15 +470,12 @@ namespace SqlSense.Core.Language
                 var owner = c.Step(k, -2);
                 if (owner >= 0 && c.Kind(owner) == Tok.Word && IsSystemSchema(c.Text(owner))) return SqlClass.SystemObject;
             }
-            if (IsSystemProcedureName(word) && !beforeDot) return SqlClass.SystemObject;
+            if (!beforeDot && IsSystemProcedureName(word) && IsProcedurePosition(c, k)) return SqlClass.SystemObject;
 
             // After a dot it is a part of a name, whatever the word: t.date, x.[key].value, dbo.output.
             if (afterDot || beforeDot) return SqlClass.Identifier;
 
-            // "INSERT INTO log (a, b)" and "CREATE TABLE log (…)" name a table, whatever LOG( is elsewhere.
-            if (beforeParen && SqlVocabulary.FunctionNames.Contains(word)
-                && !c.IsAnyWord(prev, "INTO", "TABLE", "INSERT", "UPDATE", "REFERENCES", "VIEW", "PROCEDURE", "PROC", "FUNCTION", "EXEC", "EXECUTE"))
-                return SqlClass.Function;
+            if (beforeParen && SqlVocabulary.FunctionNames.Contains(word) && IsCall(c, word, prev, next)) return SqlClass.Function;
             if (ParenlessFunctions.Contains(word)) return SqlClass.Function;
 
             if (IsReserved(word))
@@ -449,11 +484,9 @@ namespace SqlSense.Core.Language
                 return OperatorKeywords.Contains(word) ? SqlClass.OperatorKeyword : SqlClass.Keyword;
             }
 
-            if (SqlVocabulary.IsDataType(word))
-            {
-                if (!AmbiguousTypes.Contains(word) || IsTypePosition(c, k)) return SqlClass.DataType;
-                // "time" and "xml" are also words of a clause (AT TIME ZONE, FOR XML): decided below.
-            }
+            // A column can be called RowVersion, date or bit: a type is one only where a type is expected.
+            // ("time" and "xml" are also words of a clause, AT TIME ZONE and FOR XML: decided below.)
+            if (SqlVocabulary.IsDataType(word) && IsTypePosition(c, k)) return SqlClass.DataType;
 
             if (AlwaysKeywords.Contains(word)) return SqlClass.Keyword;
             return IsSoftKeyword(c, k, word, prev, next, out var cls) ? cls : SqlClass.Identifier;
@@ -466,6 +499,91 @@ namespace SqlSense.Core.Language
             word.Length > 3 && word[2] == '_' && (word[1] == 'p' || word[1] == 'P')
             && (word[0] == 's' || word[0] == 'S' || word[0] == 'x' || word[0] == 'X');
 
+        /// <summary>
+        /// Where a procedure is called: after EXEC (with "@rc =" and a database or schema before the name, if any), or
+        /// as the first word of a line or a statement with arguments, or with nothing, after it. A column can be
+        /// called sp_id or xp_total; there it is a name.
+        /// </summary>
+        private static bool IsProcedurePosition(LineContext c, int k)
+        {
+            // Back over "master.dbo." and "master..".
+            var first = k;
+            for (var parts = 0; parts < 4; parts++)
+            {
+                var dot = c.Step(first, -1);
+                if (!c.IsChar(dot, '.')) break;
+                first = dot;
+                var owner = c.Step(first, -1);
+                if (c.Kind(owner) == Tok.Word || c.Kind(owner) == Tok.Quoted) first = owner;
+            }
+            var before = c.Step(first, -1);
+            if (c.IsAnyWord(before, "EXEC", "EXECUTE")) return true;
+            if (c.IsChar(before, '=') && c.Kind(c.Step(first, -2)) == Tok.Variable && c.IsAnyWord(c.Step(first, -3), "EXEC", "EXECUTE")) return true;
+            if (before >= 0 && !c.IsChar(before, ';')) return false;
+
+            var next = c.Step(k, 1);
+            if (c.Kind(next) == Tok.String || c.Kind(next) == Tok.Variable || c.Kind(next) == Tok.Number || c.IsChar(next, ';')) return true;
+            // "sp_who2" and "sp_helptext dbo.p" as a line of their own; an indented one may be the last column of a list.
+            return before < 0 && c.Start(first) == 0 && (next < 0 || c.IsName(next));
+        }
+
+        /// <summary>
+        /// Whether NAME( is the function and not a table that happens to be called LOG or RANK:
+        /// "INSERT INTO log (a, b)", "CREATE INDEX ix ON log (a)", "FROM log (NOLOCK)".
+        /// </summary>
+        private static bool IsCall(LineContext c, string word, int prev, int open)
+        {
+            // OPENROWSET, OPENJSON, STRING_SPLIT … are nobody's table, wherever they stand.
+            if (TableFunctionNames.Contains(word)) return true;
+            if (c.IsAnyWord(prev, "INTO", "TABLE", "INSERT", "UPDATE", "REFERENCES", "VIEW", "PROCEDURE", "PROC", "FUNCTION", "EXEC", "EXECUTE")) return false;
+            if (c.IsAnyWord(prev, "FROM", "JOIN", "APPLY")) return !HoldsOnlyTableHints(c, open);
+            if (c.IsWord(prev, "ON"))
+            {
+                // "ON ISNULL(a.x, 0) = b.x" compares; "ON log (a)" ends there or goes on with INCLUDE, WHERE, WITH.
+                var close = Closing(c, open);
+                var after = close < 0 ? -1 : c.Step(close, 1);
+                return after >= 0 && (c.Kind(after) == Tok.Operator || c.IsAnyWord(after, "IN", "LIKE", "BETWEEN", "IS", "NOT", "COLLATE"));
+            }
+            return true;
+        }
+
+        /// <summary>The parenthesis that closes the one at <paramref name="open"/>; -1 when the line (or the look-ahead) ends first.</summary>
+        private static int Closing(LineContext c, int open)
+        {
+            var depth = 0;
+            var end = Math.Min(c.Count, open + MaxLook);
+            for (var k = open; k >= 0 && k < end; k++)
+            {
+                if (c.IsChar(k, '(')) depth++;
+                else if (c.IsChar(k, ')') && --depth == 0) return k;
+            }
+            return -1;
+        }
+
+        private static bool HoldsOnlyTableHints(LineContext c, int open)
+        {
+            var first = c.Step(open, 1);
+            if (c.Kind(first) != Tok.Word || !TableHints.Contains(c.Text(first))) return false;
+            var depth = 1;
+            var end = Math.Min(c.Count, open + MaxLook);
+            for (var k = first; k < end; k++)
+            {
+                if (c.IsChar(k, '(')) depth++;
+                else if (c.IsChar(k, ')'))
+                {
+                    if (--depth == 0) return true;
+                }
+                else if (depth == 1)
+                {
+                    // INDEX(ix), INDEX = ix: what follows "=" or sits in an inner parenthesis is the hint's own.
+                    var kind = c.Kind(k);
+                    if (kind == Tok.Variable || kind == Tok.String) return false;
+                    if (kind == Tok.Word && !TableHints.Contains(c.Text(k)) && !c.IsChar(c.Step(k, -1), '=')) return false;
+                }
+            }
+            return true;
+        }
+
         /// <summary>"table" and "cursor" are reserved and also types: DECLARE @t TABLE, @c CURSOR.</summary>
         private static bool IsTypeKeywordPosition(LineContext c, int k)
         {
@@ -475,29 +593,57 @@ namespace SqlSense.Core.Language
         }
 
         /// <summary>
-        /// Where a word that is both a type and a plausible column name (date, time, text, xml …) is the type: after a
-        /// variable or a column name being declared, after RETURNS, in CAST(x AS …) and CONVERT(…, x).
+        /// Where the name of a type is the type and not a column or an alias called date, money or RowVersion: after a
+        /// variable or a column being declared, after RETURNS, in CAST(x AS …) and CONVERT(…, x).
         /// </summary>
         private static bool IsTypePosition(LineContext c, int k)
         {
             var prev = c.Step(k, -1);
             if (prev < 0) return false;
-            if (c.Kind(prev) == Tok.Variable) return true;
+            // "DECLARE @d date", "@d date" in a parameter list; not "SELECT @amount money" (a value and its alias).
+            if (c.Kind(prev) == Tok.Variable) return c.DeclareBefore(k) || !c.SelectBefore(k);
             if (c.IsWord(prev, "RETURNS")) return true;
             if (c.IsWord(prev, "AS"))
             {
                 var before = c.Step(k, -2);
-                return c.Kind(before) == Tok.Variable || InsideCall(c, k, "CAST", "TRY_CAST");
+                // "DECLARE @d AS date" and "@d AS date," on a line of a parameter list; not "SELECT @today AS date".
+                if (c.Kind(before) == Tok.Variable) return c.DeclareBefore(k) || c.Step(before, -1) < 0;
+                return InsideCall(c, k, "CAST", "TRY_CAST", "PARSE", "TRY_PARSE");
             }
             if (c.IsChar(prev, '(')) return c.IsAnyWord(c.Step(k, -2), "CONVERT", "TRY_CONVERT");
+            if (c.IsWord(prev, "FROM")) return c.IsWord(c.Step(-1, 1), "CREATE") && c.IsWord(c.Step(-1, 2), "TYPE");
             if (c.IsName(prev))
             {
                 // "created date NOT NULL," in a column list; not "SELECT t.created date" (a column and its alias).
                 var before = c.Step(k, -2);
                 if (c.IsChar(before, '.')) return false;
                 var next = c.Step(k, 1);
-                return next < 0 || c.IsChar(next, ',') || c.IsChar(next, ')') || c.IsChar(next, '(') || c.IsChar(next, ';') || c.IsChar(next, '=')
-                    || c.IsAnyWord(next, "NOT", "NULL", "IDENTITY", "PRIMARY", "DEFAULT", "CONSTRAINT", "COLLATE", "REFERENCES", "UNIQUE", "CHECK", "SPARSE", "OUTPUT", "OUT", "READONLY");
+                var declared = next < 0 || c.IsChar(next, ',') || c.IsChar(next, ')') || c.IsChar(next, '(') || c.IsChar(next, ';') || c.Kind(next) == Tok.String
+                    || c.IsAnyWord(next, "NOT", "NULL", "IDENTITY", "PRIMARY", "DEFAULT", "CONSTRAINT", "COLLATE", "REFERENCES", "UNIQUE", "CHECK", "SPARSE",
+                        "ROWGUIDCOL", "GENERATED", "MASKED", "PERSISTED", "FILESTREAM", "OUTPUT", "OUT", "READONLY");
+                if (!declared) return false;
+                // After SELECT on the same line "total money, created date" are aliases, unless the list is one of
+                // columns being declared: OPENJSON(…) WITH (id int …), @t TABLE (…), WITH RESULT SETS ((…)).
+                return !c.SelectBefore(k) || InColumnDefinitions(c, k);
+            }
+            return false;
+        }
+
+        /// <summary>Token k is in a parenthesis opened after WITH, TABLE or SETS (or the second one of "((").</summary>
+        private static bool InColumnDefinitions(LineContext c, int k)
+        {
+            var depth = 0;
+            var p = c.Step(k, -1);
+            for (var looked = 0; p >= 0 && looked < MaxLook; p = c.Step(p, -1), looked++)
+            {
+                if (c.IsChar(p, ')')) depth++;
+                else if (c.IsChar(p, '('))
+                {
+                    if (depth > 0) { depth--; continue; }
+                    var before = c.Step(p, -1);
+                    if (c.IsChar(before, '(')) before = c.Step(before, -1);
+                    return c.IsAnyWord(before, "WITH", "TABLE", "SETS");
+                }
             }
             return false;
         }
@@ -505,7 +651,8 @@ namespace SqlSense.Core.Language
         private static bool InsideCall(LineContext c, int k, params string[] functions)
         {
             var depth = 0;
-            for (var p = c.Step(k, -1); p >= 0; p = c.Step(p, -1))
+            var p = c.Step(k, -1);
+            for (var looked = 0; p >= 0 && looked < MaxLook; p = c.Step(p, -1), looked++)
             {
                 if (c.IsChar(p, ')')) depth++;
                 else if (c.IsChar(p, '('))
@@ -530,8 +677,10 @@ namespace SqlSense.Core.Language
                 case "CATCH":
                     return c.IsAnyWord(prev, "BEGIN", "END");
                 case "THROW":
-                    return (prev < 0 || c.IsChar(prev, ';') || c.IsAnyWord(prev, "ELSE", "BEGIN"))
-                        && (next < 0 || c.IsChar(next, ';') || c.Kind(next) == Tok.Number || c.Kind(next) == Tok.Variable);
+                    // "THROW 50001, 'message', 1" after anything that can end a condition; "THROW;" where a statement starts.
+                    if ((c.Kind(next) == Tok.Number || c.Kind(next) == Tok.Variable) && c.IsChar(c.Step(k, 2), ','))
+                        return !c.IsChar(prev, ',') && !c.IsAnyWord(prev, "SELECT", "AS");
+                    return (next < 0 || c.IsChar(next, ';')) && (prev < 0 || c.IsChar(prev, ';') || c.IsAnyWord(prev, "ELSE", "BEGIN", "CATCH", "TRY"));
                 case "APPLY":
                     cls = SqlClass.OperatorKeyword;
                     return c.IsAnyWord(prev, "CROSS", "OUTER");
@@ -539,10 +688,19 @@ namespace SqlSense.Core.Language
                     return c.IsWord(next, "BY") || c.IsAnyWord(prev, "CREATE", "ALTER", "DROP");
                 case "ROWS":
                 case "ROW":
-                    return c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.Variable || c.IsChar(prev, ')')
-                        || c.IsAnyWord(prev, "CURRENT") || c.IsAnyWord(next, "BETWEEN", "UNBOUNDED", "CURRENT");
+                    // OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY, and a window's frame; "COUNT(*) rows" is an alias.
+                    if (word.Length == 3 && c.IsWord(prev, "CURRENT")) return true;
+                    if (IsFrameStart(c, k)) return true;
+                    return (c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.Variable || c.IsChar(prev, ')'))
+                        && (c.PagingBefore(k) || c.IsAnyWord(next, "ONLY", "FETCH"));
                 case "RANGE":
-                    return c.IsAnyWord(next, "BETWEEN", "UNBOUNDED", "CURRENT");
+                    return IsFrameStart(c, k);
+                case "UNBOUNDED":
+                    return c.IsAnyWord(next, "PRECEDING", "FOLLOWING");
+                case "PRECEDING":
+                case "FOLLOWING":
+                    return (c.IsWord(prev, "UNBOUNDED") || c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.Variable || c.IsChar(prev, ')'))
+                        && (next < 0 || c.IsChar(next, ')') || c.IsWord(next, "AND"));
                 case "ONLY":
                     return c.IsAnyWord(prev, "ROWS", "ROW");
                 case "NEXT":
@@ -555,7 +713,8 @@ namespace SqlSense.Core.Language
                 case "TIES":
                     return c.IsWord(prev, "WITH");
                 case "MATCHED":
-                    return c.IsAnyWord(prev, "NOT", "WHEN");
+                    return (c.IsWord(prev, "WHEN") || (c.IsWord(prev, "NOT") && c.IsWord(c.Step(k, -2), "WHEN")))
+                        && (next < 0 || c.IsAnyWord(next, "THEN", "AND", "BY"));
                 case "TARGET":
                 case "SOURCE":
                     return c.IsWord(prev, "BY") && c.IsWord(c.Step(k, -2), "MATCHED");
@@ -564,7 +723,7 @@ namespace SqlSense.Core.Language
                 case "READONLY":
                     return IsOutputKeyword(c, k, word, prev, next);
                 case "OFFSET":
-                    return c.IsAnyWord(c.Step(k, 2), "ROWS", "ROW");
+                    return IsOffsetClause(c, k, prev);
                 case "USING":
                     // MERGE t USING s ON …: a table or a subquery follows, and no comma or operator comes before.
                     return (c.IsName(next) || c.IsChar(next, '(') || c.Kind(next) == Tok.Variable)
@@ -610,7 +769,8 @@ namespace SqlSense.Core.Language
                 case "EXPLICIT":
                     return c.IsAnyWord(prev, "XML", "JSON") && c.IsWord(c.Step(k, -2), "FOR");
                 case "RETURNS":
-                    return (prev < 0 || c.IsChar(prev, ')')) && next >= 0 && !c.IsChar(next, ',') && c.Kind(next) != Tok.Operator;
+                    return (prev < 0 || c.IsChar(prev, ')'))
+                        && (c.Kind(next) == Tok.Variable || c.IsWord(next, "TABLE") || (c.Kind(next) == Tok.Word && SqlVocabulary.IsDataType(c.Text(next))));
                 case "GENERATED":
                     return c.IsWord(next, "ALWAYS");
                 case "ALWAYS":
@@ -648,8 +808,40 @@ namespace SqlSense.Core.Language
         /// <summary>The token before a run of cursor options.</summary>
         private static int FirstBefore(LineContext c, int k)
         {
-            while (k >= 0 && c.Kind(k) == Tok.Word && CursorOptions.Contains(c.Text(k))) k = c.Step(k, -1);
+            for (var looked = 0; k >= 0 && looked < 16 && c.Kind(k) == Tok.Word && CursorOptions.Contains(c.Text(k)); looked++) k = c.Step(k, -1);
             return k;
+        }
+
+        /// <summary>"ROWS BETWEEN 1 PRECEDING AND …", "ROWS UNBOUNDED PRECEDING", "RANGE CURRENT ROW"; not "WHERE rows BETWEEN @lo AND @hi".</summary>
+        private static bool IsFrameStart(LineContext c, int k)
+        {
+            var at = c.Step(k, 1);
+            if (c.IsWord(at, "BETWEEN")) at = c.Step(at, 1);
+            if (c.IsWord(at, "UNBOUNDED")) return c.IsAnyWord(c.Step(at, 1), "PRECEDING", "FOLLOWING");
+            if (c.IsWord(at, "CURRENT")) return c.IsWord(c.Step(at, 1), "ROW");
+            return (c.Kind(at) == Tok.Number || c.Kind(at) == Tok.Variable) && c.IsAnyWord(c.Step(at, 1), "PRECEDING", "FOLLOWING");
+        }
+
+        /// <summary>"OFFSET 10 ROWS", "OFFSET (@page - 1) * @size ROWS": ROWS follows the expression, on the same line.</summary>
+        private static bool IsOffsetClause(LineContext c, int k, int prev)
+        {
+            if (c.IsChar(prev, ',') || c.Kind(prev) == Tok.Operator || c.IsAnyWord(prev, "SELECT", "AS", "AND", "OR", "WHERE", "ON")) return false;
+            var depth = 0;
+            var end = Math.Min(c.Count, k + MaxLook);
+            for (var j = k + 1; j < end; j++)
+            {
+                if (c.IsChar(j, '(')) depth++;
+                else if (c.IsChar(j, ')'))
+                {
+                    if (--depth < 0) return false;
+                }
+                else if (depth == 0)
+                {
+                    if (c.IsAnyWord(j, "ROWS", "ROW")) return j > k + 1;
+                    if (c.IsChar(j, ',') || c.IsChar(j, ';') || c.IsAnyWord(j, "FROM", "WHERE", "SELECT", "ORDER", "GROUP")) return false;
+                }
+            }
+            return false;
         }
 
         private static bool IsOutputKeyword(LineContext c, int k, string word, int prev, int next)
@@ -659,23 +851,34 @@ namespace SqlSense.Core.Language
             {
                 // A parameter's direction: "@total int OUTPUT", "@name varchar(50) = NULL OUT", "EXEC p @x OUTPUT".
                 var afterValue = c.Kind(prev) == Tok.Variable || c.IsChar(prev, ')') || c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.String
-                    || c.IsWord(prev, "NULL") || (c.Kind(prev) == Tok.Word && SqlVocabulary.IsDataType(c.Text(prev)));
+                    || c.IsWord(prev, "NULL") || (c.Kind(prev) == Tok.Word && SqlVocabulary.IsDataType(c.Text(prev)) && IsTypePosition(c, prev));
                 if (afterValue && ends && !(c.IsChar(prev, ')') && IsAliasAfterParen(c, prev))) return true;
+            }
+            if (word.Length == 8)
+            {
+                // A table-valued parameter: "@rows dbo.IdList READONLY".
+                if (!ends || c.IsWord(next, "WITH") || !c.IsName(prev)) return false;
+                var type = prev;
+                if (c.IsChar(c.Step(type, -1), '.') && c.IsName(c.Step(type, -2))) type = c.Step(type, -2);
+                return c.Kind(c.Step(type, -1)) == Tok.Variable;
             }
             if (word.Length != 6) return false;
             if (prev < 0 && next < 0) return true;
 
-            // The OUTPUT clause: "OUTPUT inserted.Id", "OUTPUT deleted.*, $action INTO @t".
+            // The OUTPUT clause: "OUTPUT inserted.Id", "OUTPUT deleted.*, $action INTO @t", "OUTPUT s.Id, inserted.Id INTO @map".
             if (c.IsAnyWord(next, "inserted", "deleted") && c.IsChar(c.Step(k, 2), '.')) return true;
             if (c.Kind(next) == Tok.Pseudo) return true;
-            return false;
+            if (prev < 0 && c.IsName(next) && c.IsChar(c.Step(k, 2), '.')) return true;
+            return c.RowSourceAfter(k) && !c.SelectBefore(k) && !c.IsChar(prev, ',') && c.Kind(prev) != Tok.Operator
+                && !c.IsAnyWord(prev, "SELECT", "AS", "BY", "WHERE", "AND", "OR", "ON");
         }
 
         /// <summary>"SELECT (a + b) output" is an alias; "varchar(50) OUTPUT" and "= (1) OUTPUT" are not told apart further than by what opens the parenthesis.</summary>
         private static bool IsAliasAfterParen(LineContext c, int close)
         {
             var depth = 0;
-            for (var p = close; p >= 0; p = c.Step(p, -1))
+            var p = close;
+            for (var looked = 0; p >= 0 && looked < MaxLook; p = c.Step(p, -1), looked++)
             {
                 if (c.IsChar(p, ')')) depth++;
                 else if (c.IsChar(p, '(') && --depth == 0)
@@ -707,12 +910,6 @@ namespace SqlSense.Core.Language
             "CURRENT_TIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "CURRENT_DATE",
         };
 
-        /// <summary>Types whose name is also an everyday column name: coloured as a type only where one is expected.</summary>
-        private static readonly HashSet<string> AmbiguousTypes = new HashSet<string>(Ci)
-        {
-            "date", "time", "text", "image", "json", "vector", "xml", "money", "timestamp", "geography", "geometry",
-        };
-
         /// <summary>Not reserved, but nobody's column: SET options, table hints, index and module options.</summary>
         private static readonly HashSet<string> AlwaysKeywords = new HashSet<string>(Ci)
         {
@@ -722,11 +919,28 @@ namespace SqlSense.Core.Language
             "NOLOCK", "READPAST", "UPDLOCK", "ROWLOCK", "TABLOCK", "TABLOCKX", "PAGLOCK", "XLOCK", "READUNCOMMITTED",
             "READCOMMITTED", "REPEATABLEREAD", "SERIALIZABLE", "NOEXPAND", "FORCESEEK", "FORCESCAN", "NOWAIT",
             "SCHEMABINDING", "RECOMPILE", "VIEW_METADATA", "PERSISTED", "MAXDOP", "MAXRECURSION",
-            "UNBOUNDED", "PRECEDING", "FOLLOWING", "FAST_FORWARD", "FORWARD_ONLY", "READ_ONLY", "SCROLL_LOCKS", "TYPE_WARNING",
+            "FAST_FORWARD", "FORWARD_ONLY", "READ_ONLY", "SCROLL_LOCKS", "TYPE_WARNING",
             "WITHOUT_ARRAY_WRAPPER", "INCLUDE_NULL_VALUES", "SYSTEM_TIME", "SYSTEM_VERSIONING", "HISTORY_TABLE",
             "PAD_INDEX", "DATA_COMPRESSION", "DROP_EXISTING", "SORT_IN_TEMPDB", "IGNORE_DUP_KEY", "ALLOW_ROW_LOCKS",
             "ALLOW_PAGE_LOCKS", "STATISTICS_NORECOMPUTE", "OPTIMIZE_FOR_SEQUENTIAL_KEY",
         };
+
+        /// <summary>What FROM t (…) and FROM t WITH (…) hold.</summary>
+        private static readonly HashSet<string> TableHints = new HashSet<string>(Ci)
+        {
+            "NOLOCK", "READUNCOMMITTED", "READCOMMITTED", "READCOMMITTEDLOCK", "REPEATABLEREAD", "SERIALIZABLE", "SNAPSHOT",
+            "UPDLOCK", "HOLDLOCK", "ROWLOCK", "PAGLOCK", "TABLOCK", "TABLOCKX", "XLOCK", "READPAST", "NOWAIT", "NOEXPAND",
+            "INDEX", "FORCESEEK", "FORCESCAN", "KEEPIDENTITY", "KEEPDEFAULTS", "IGNORE_CONSTRAINTS", "IGNORE_TRIGGERS",
+        };
+
+        private static readonly HashSet<string> TableFunctionNames = BuildTableFunctionNames();
+
+        private static HashSet<string> BuildTableFunctionNames()
+        {
+            var names = new HashSet<string>(Ci);
+            foreach (var f in SqlVocabulary.TableFunctions) names.Add(f.Name);
+            return names;
+        }
 
         private static readonly HashSet<string> CursorOptions = new HashSet<string>(Ci)
         {
@@ -743,30 +957,6 @@ namespace SqlSense.Core.Language
             "REMOTE", "ROUTE",
         };
 
-        // Which words the lexer reserves: asked of it once per word. Words only; the cache cannot grow without bound
-        // because identifiers that are not plain short words are answered without it.
-        private static readonly ConcurrentDictionary<string, bool> Reserved = new ConcurrentDictionary<string, bool>(Ci);
-        private const int MaxReservedLength = 32, MaxReservedCache = 100000;
-
-        internal static bool IsReserved(string word)
-        {
-            if (word.Length < 2 || word.Length > MaxReservedLength) return false;
-            foreach (var ch in word)
-                if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_')) return false;
-            if (Reserved.TryGetValue(word, out var known)) return known;
-            bool reserved;
-            try
-            {
-                var tokens = SqlLexer.Tokenize(word);
-                reserved = tokens.Count == 1 && (tokens[0].Kind == TokenKind.Keyword || tokens[0].Kind == TokenKind.Go);
-            }
-            catch (Exception)
-            {
-                reserved = false;
-            }
-            if (Reserved.Count >= MaxReservedCache) Reserved.Clear();
-            Reserved[word] = reserved;
-            return reserved;
-        }
+        private static bool IsReserved(string word) => SqlVocabulary.IsReservedWord(word);
     }
 }

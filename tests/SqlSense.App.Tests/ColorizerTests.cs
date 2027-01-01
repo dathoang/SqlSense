@@ -133,6 +133,29 @@ namespace SqlSense.App.Tests
         }
 
         [AvaloniaFact]
+        public void Plain_text_is_left_uncoloured()
+        {
+            var editor = Editor("SELECT 'a' /* open\n{ \"select\": 1 }");
+            var keyword = SqlColors.Brush(SqlClass.Keyword, editor.Colors.Dark);
+            Assert.Same(keyword, BrushAt(editor, 0));
+
+            editor.PlainText = true;
+            Assert.False(editor.Colors.Enabled);
+            var plain = BrushAt(editor, 0);
+            Assert.NotSame(keyword, plain);
+            Assert.Same(plain, BrushAt(editor, 8));
+            Assert.Same(plain, BrushAt(editor, editor.Text.Length - 3));
+            // Nothing is worked out for it while it is edited either.
+            editor.Document.Insert(0, "/* ");
+            editor.Document.Insert(editor.Document.TextLength, "\nmore");
+            Drawn(editor);
+            Assert.Equal(1, editor.Colors.KnownLines);
+
+            editor.PlainText = false;
+            Assert.Same(SqlColors.Brush(SqlClass.Comment, editor.Colors.Dark), BrushAt(editor, editor.Text.Length - 2));
+        }
+
+        [AvaloniaFact]
         public void Folded_text_and_undo_do_not_trouble_it()
         {
             var editor = Editor("BEGIN\n    SELECT 1 /* a\n    b */\nEND\nSELECT 'x'");

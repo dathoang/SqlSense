@@ -80,7 +80,8 @@ namespace SqlSense.App.Editor
         private TextDocument _document;
         private int _stateAfterEdit;
         private bool _dark;
-        private bool _failed;
+        private bool _enabled = true;
+        private int _failures;
 
         private SqlColorizer(TextEditor editor)
         {
@@ -115,6 +116,21 @@ namespace SqlSense.App.Editor
             {
                 _dark = value;
                 SetBrushes();
+            }
+        }
+
+        /// <summary>
+        /// Off for text that is not SQL (one of the app's own files): it keeps the editor's plain colour and no
+        /// states are kept for it. The caller draws the view again.
+        /// </summary>
+        public bool Enabled
+        {
+            get => _enabled;
+            set
+            {
+                if (_enabled == value) return;
+                _enabled = value;
+                Forget(0);
             }
         }
 
@@ -176,6 +192,7 @@ namespace SqlSense.App.Editor
 
         private void OnChanging(object sender, DocumentChangeEventArgs e)
         {
+            if (!_enabled) return;
             try
             {
                 // The state in which the text after the edit starts now: compared with the same afterwards.
@@ -183,12 +200,14 @@ namespace SqlSense.App.Editor
             }
             catch (Exception ex)
             {
+                Forget(0);
                 Failed(ex);
             }
         }
 
         private void OnChanged(object sender, DocumentChangeEventArgs e)
         {
+            if (!_enabled) return;
             try
             {
                 var first = _document.GetLineByOffset(e.Offset).LineNumber - 1;
@@ -200,6 +219,8 @@ namespace SqlSense.App.Editor
             }
             catch (Exception ex)
             {
+                // What is known about the lines may no longer fit the text: start over. (Once per edit, not per line drawn.)
+                Forget(0);
                 Failed(ex);
             }
         }
@@ -208,7 +229,7 @@ namespace SqlSense.App.Editor
 
         protected override void ColorizeLine(DocumentLine line)
         {
-            if (line.Length == 0) return;
+            if (!_enabled || line.Length == 0) return;
             try
             {
                 var document = CurrentContext.Document;
@@ -241,13 +262,16 @@ namespace SqlSense.App.Editor
             return Classify(_document.GetText(line.Offset, line.Length), StateAt(lineNumber - 1)).ToArray();
         }
 
-        /// <summary>Colours are not worth an editor that cannot be typed in: an error costs a line its colours, is logged once, and the states start over.</summary>
+        /// <summary>
+        /// Colours are not worth an editor that cannot be typed in: an error costs a line its colours and nothing
+        /// else (a line that fails each time it is drawn does no other work). The first is logged in full, and the
+        /// count as it grows, so that a real fault shows without filling the log.
+        /// </summary>
         private void Failed(Exception ex)
         {
-            Forget(0);
-            if (_failed) return;
-            _failed = true;
-            Log.Error("Colouring failed", ex);
+            var n = ++_failures;
+            if (n == 1) Log.Error("Colouring failed", ex);
+            else if (n == 10 || n == 100 || n == 1000 || n % 10000 == 0) Log.Error("Colouring has failed " + n + " times", ex);
         }
     }
 }

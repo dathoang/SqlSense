@@ -345,10 +345,10 @@ namespace SqlSense.App.Editor
             }
         }
 
-        /// <summary>Moves the list's selection, as the arrow keys do.</summary>
         /// <summary>What colours the text (for tests).</summary>
         internal SqlColorizer Colors => _colors;
 
+        /// <summary>Moves the list's selection, as the arrow keys do.</summary>
         internal void SelectSuggestion(int index) => _list.CompletionList.SelectedItem = _list.CompletionList.CompletionData[index];
 
         private void CloseList() => _list?.Close();
@@ -557,8 +557,8 @@ namespace SqlSense.App.Editor
         // ------------------------------------------------------------------ folding
 
         /// <summary>
-        /// The text is not SQL (one of the app's own files, open to be edited): no suggestions, folds, quick info or
-        /// formatting, which would all read it as a script.
+        /// The text is not SQL (one of the app's own files, open to be edited): no suggestions, folds, quick info,
+        /// formatting or T-SQL colours, which would all read it as a script.
         /// </summary>
         public bool PlainText
         {
@@ -567,6 +567,8 @@ namespace SqlSense.App.Editor
             {
                 if (_plainText == value) return;
                 _plainText = value;
+                _colors.Enabled = !value;
+                TextArea.TextView.Redraw();
                 SettingsChanged();
             }
         }

@@ -84,6 +84,45 @@ namespace SqlSense.Core.Tests
         [InlineData("SELECT local, static FROM t", "static")]
         [InlineData("INSERT INTO log (a, b) VALUES (1, 2)", "log")]
         [InlineData("SELECT using FROM t", "using")]
+        [InlineData("SELECT p.xp_total, sp_id FROM dbo.Players p WHERE xp_level > 3", "xp_total")]
+        [InlineData("SELECT p.xp_total, sp_id FROM dbo.Players p WHERE xp_level > 3", "sp_id")]
+        [InlineData("SELECT p.xp_total, sp_id FROM dbo.Players p WHERE xp_level > 3", "xp_level")]
+        [InlineData("    xp_total,", "xp_total")]
+        [InlineData("    sp_id", "sp_id")]
+        [InlineData("    p.xp_total > 3", "xp_total")]
+        [InlineData("SELECT Id, RowVersion FROM dbo.Orders WHERE RowVersion = @rv", "RowVersion")]
+        [InlineData("SELECT datetime, bit, float FROM t WHERE uniqueidentifier = @u", "datetime")]
+        [InlineData("SELECT datetime, bit, float FROM t WHERE uniqueidentifier = @u", "bit")]
+        [InlineData("SELECT datetime, bit, float FROM t WHERE uniqueidentifier = @u", "float")]
+        [InlineData("SELECT datetime, bit, float FROM t WHERE uniqueidentifier = @u", "uniqueidentifier")]
+        [InlineData("    AND int = 1", "int")]
+        [InlineData("CREATE INDEX ix ON log (a)", "log")]
+        [InlineData("CREATE INDEX ix ON log (a) INCLUDE (b) WHERE a > 1", "log")]
+        [InlineData("SELECT * FROM log (NOLOCK)", "log")]
+        [InlineData("JOIN rank (INDEX(ix_rank), NOLOCK) r ON r.id = t.id", "rank")]
+        [InlineData("JOIN rank (INDEX = ix_rank) r ON r.id = t.id", "rank")]
+        [InlineData("SELECT COUNT(*) rows, SUM(x) row FROM t", "rows")]
+        [InlineData("SELECT COUNT(*) rows, SUM(x) row FROM t", "row")]
+        [InlineData("SELECT @x rows", "rows")]
+        [InlineData("WHERE range BETWEEN @lo AND @hi", "range")]
+        [InlineData("SELECT * FROM sys.partitions p WHERE rows BETWEEN 1 AND 5", "rows")]
+        [InlineData("CASE WHEN matched = 1 THEN 1 END", "matched")]
+        [InlineData("SELECT SUM(r.Qty) returns FROM dbo.R r", "returns")]
+        [InlineData("SELECT followers, following FROM dbo.Users ORDER BY following DESC", "following")]
+        [InlineData("SELECT COUNT(*) following, preceding, unbounded FROM t", "following")]
+        [InlineData("SELECT COUNT(*) following, preceding, unbounded FROM t", "preceding")]
+        [InlineData("SELECT COUNT(*) following, preceding, unbounded FROM t", "unbounded")]
+        [InlineData("SELECT @today AS date, @amount AS money", "date")]
+        [InlineData("SELECT @today AS date, @amount AS money", "money")]
+        [InlineData("SELECT total money, created date FROM t", "money")]
+        [InlineData("SELECT total money, created date FROM t", "date")]
+        [InlineData("SELECT a date, b time", "date")]
+        [InlineData("SELECT a date, b time", "time")]
+        [InlineData("SELECT @amount money", "money")]
+        [InlineData("SELECT x, (SELECT MAX(d) FROM u) date FROM t", "date")]
+        [InlineData("SELECT a, throw, b FROM t", "throw")]
+        [InlineData("SELECT a, offset, rows FROM t", "offset")]
+        [InlineData("SELECT a output, inserted.b FROM t", "output")]
         public void A_name_is_not_painted_as_a_keyword(string line, string word)
         {
             Assert.Equal(SqlClass.Identifier, Of(line, word));
@@ -108,7 +147,30 @@ namespace SqlSense.Core.Tests
         [InlineData("CREATE PROC p @total int OUTPUT, @n varchar(50) = NULL OUT AS", "OUT", SqlClass.Keyword)]
         [InlineData("EXEC p @a, @b OUTPUT;", "OUTPUT", SqlClass.Keyword)]
         [InlineData("OUTPUT inserted.Id, deleted.Name INTO @t", "OUTPUT", SqlClass.Keyword)]
-        [InlineData("@rows dbo.IdList READONLY", "READONLY", SqlClass.Identifier)] // after a user type: the line cannot tell
+        [InlineData("@rows dbo.IdList READONLY", "READONLY", SqlClass.Keyword)]
+        [InlineData("    @c tt READONLY,", "READONLY", SqlClass.Keyword)]
+        [InlineData("CREATE PROC p @c dbo.tt READONLY AS", "READONLY", SqlClass.Keyword)]
+        [InlineData("BEGIN CATCH THROW; END CATCH", "THROW", SqlClass.Keyword)]
+        [InlineData("IF @x = 1 THROW 50001, 'a', 1", "THROW", SqlClass.Keyword)]
+        [InlineData("ORDER BY id OFFSET (@p - 1) * @n ROWS", "OFFSET", SqlClass.Keyword)]
+        [InlineData("ORDER BY id OFFSET (@p - 1) * @n ROWS", "ROWS", SqlClass.Keyword)]
+        [InlineData("FETCH NEXT @n ROWS ONLY", "ROWS", SqlClass.Keyword)]
+        [InlineData("OUTPUT s.Id, inserted.Id INTO @map;", "OUTPUT", SqlClass.Keyword)]
+        [InlineData("OUTPUT i.id", "OUTPUT", SqlClass.Keyword)]
+        [InlineData("UPDATE t SET a = 1 OUTPUT s.Id, deleted.a INTO @map", "OUTPUT", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)", "ROWS", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)", "PRECEDING", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)", "FOLLOWING", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)", "RANGE", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)", "UNBOUNDED", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)", "PRECEDING", SqlClass.Keyword)]
+        [InlineData("SUM(x) OVER (ORDER BY d ROWS 2 PRECEDING)", "ROWS", SqlClass.Keyword)]
+        [InlineData("WHEN MATCHED THEN UPDATE SET a = 1", "MATCHED", SqlClass.Keyword)]
+        [InlineData("WHEN MATCHED AND s.x > 1 THEN", "MATCHED", SqlClass.Keyword)]
+        [InlineData("WHEN NOT MATCHED", "MATCHED", SqlClass.Keyword)]
+        [InlineData(") RETURNS int", "RETURNS", SqlClass.Keyword)]
+        [InlineData("RETURNS @t TABLE (id int)", "RETURNS", SqlClass.Keyword)]
+        [InlineData("RETURNS TABLE", "RETURNS", SqlClass.Keyword)]
         [InlineData("@rows IdList READONLY,", "IdList", SqlClass.Identifier)]
         [InlineData("MERGE dbo.T AS t USING dbo.S AS s ON t.id = s.id", "USING", SqlClass.Keyword)]
         [InlineData("SET NOCOUNT ON;", "NOCOUNT", SqlClass.Keyword)]
@@ -141,6 +203,12 @@ namespace SqlSense.Core.Tests
         [InlineData("SELECT t.count, len FROM t", "len", SqlClass.Identifier)]
         [InlineData("SELECT dbo.len(a)", "len", SqlClass.Identifier)]
         [InlineData("FROM OPENJSON(@j) WITH (id int)", "OPENJSON", SqlClass.Function)]
+        [InlineData("INSERT INTO OPENROWSET('p', 'c', 'q') VALUES (1)", "OPENROWSET", SqlClass.Function)]
+        [InlineData("INSERT INTO OPENQUERY(srv, 'SELECT a FROM t') VALUES (1)", "OPENQUERY", SqlClass.Function)]
+        [InlineData("SELECT value FROM STRING_SPLIT(@s, ',')", "STRING_SPLIT", SqlClass.Function)]
+        [InlineData("JOIN t ON ISNULL(a.x, 0) = b.x", "ISNULL", SqlClass.Function)]
+        [InlineData("JOIN t ON LEFT(a.x, 2) IN ('ab', 'cd')", "LEFT", SqlClass.Function)]
+        [InlineData("CROSS APPLY (SELECT MAX(x) m FROM u) q", "MAX", SqlClass.Function)]
         public void Functions(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
 
         [Theory]
@@ -156,6 +224,19 @@ namespace SqlSense.Core.Tests
         [InlineData("SELECT CAST(a AS date), CONVERT(time, b)", "time", SqlClass.DataType)]
         [InlineData("SELECT t.int FROM t", "int", SqlClass.Identifier)]
         [InlineData("SELECT t.created date FROM t", "date", SqlClass.Identifier)]
+        [InlineData("SELECT * FROM OPENJSON(@j) WITH (id int '$.id', created date)", "int", SqlClass.DataType)]
+        [InlineData("SELECT * FROM OPENJSON(@j) WITH (id int '$.id', created date)", "date", SqlClass.DataType)]
+        [InlineData("CREATE TABLE t (RowVersion rowversion NOT NULL, d datetime)", "rowversion", SqlClass.DataType)]
+        [InlineData("CREATE TABLE t (RowVersion rowversion NOT NULL, d datetime)", "RowVersion", SqlClass.Identifier)]
+        [InlineData("CREATE TABLE t (RowVersion rowversion NOT NULL, d datetime)", "datetime", SqlClass.DataType)]
+        [InlineData("    @d AS date,", "date", SqlClass.DataType)]
+        [InlineData("DECLARE @d AS date = GETDATE()", "date", SqlClass.DataType)]
+        [InlineData("CREATE PROC p @a int, @d date AS SELECT 1", "date", SqlClass.DataType)]
+        [InlineData("CREATE TYPE dbo.Code FROM varchar(10) NOT NULL", "varchar", SqlClass.DataType)]
+        [InlineData("ALTER TABLE t ADD c bit NOT NULL", "bit", SqlClass.DataType)]
+        [InlineData("SELECT CONVERT(varchar(10), x), CAST(y AS float)", "varchar", SqlClass.DataType)]
+        [InlineData("SELECT CONVERT(varchar(10), x), CAST(y AS float)", "float", SqlClass.DataType)]
+        [InlineData("DECLARE @t TABLE (a date); SELECT 1", "date", SqlClass.DataType)]
         public void Data_types(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
 
         [Theory]
@@ -167,6 +248,12 @@ namespace SqlSense.Core.Tests
         [InlineData("EXEC sp_executesql @sql", "sp_executesql", SqlClass.SystemObject)]
         [InlineData("EXEC master.dbo.xp_cmdshell 'dir'", "xp_cmdshell", SqlClass.SystemObject)]
         [InlineData("SELECT sys FROM t", "sys", SqlClass.Identifier)]
+        [InlineData("EXEC @rc = master.dbo.sp_addmessage @n", "sp_addmessage", SqlClass.SystemObject)]
+        [InlineData("EXECUTE master..xp_cmdshell 'dir'", "xp_cmdshell", SqlClass.SystemObject)]
+        [InlineData("sp_who2", "sp_who2", SqlClass.SystemObject)]
+        [InlineData("sp_helptext 'dbo.p'", "sp_helptext", SqlClass.SystemObject)]
+        [InlineData("sp_help Orders", "sp_help", SqlClass.SystemObject)]
+        [InlineData("SET NOCOUNT ON; sp_rename 'a', 'b';", "sp_rename", SqlClass.SystemObject)]
         [InlineData("SELECT o.name FROM sys.objects o", "name", SqlClass.Identifier)]
         public void System_objects(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
 
@@ -333,6 +420,22 @@ namespace SqlSense.Core.Tests
                 }
             }
             Assert.Equal(SqlClassifier.Code, SqlClassifier.ClassifyLine(null, SqlClassifier.Code, new List<ClassifiedSpan>()));
+        }
+
+        [Fact]
+        public void A_very_long_line_costs_no_more_than_its_length()
+        {
+            // Every word here looks along the line for what decides it; the looking is bounded.
+            var piece = "OFFSET ( a date ( rows output returns log ( NOLOCK x AS money CAST ( y AS throw 1 , ";
+            var line = string.Concat(Enumerable.Repeat(piece, 20000));
+            var spans = new List<ClassifiedSpan>();
+            SqlClassifier.ClassifyLine(piece, SqlClassifier.Code, spans);
+            spans.Clear();
+            var watch = Stopwatch.StartNew();
+            var state = SqlClassifier.ClassifyLine(line, SqlClassifier.Code, spans);
+            _output.WriteLine($"one line of {line.Length / 1024} KB, {spans.Count} spans: {watch.Elapsed.TotalMilliseconds:F0} ms");
+            Assert.Equal(SqlClassifier.ScanLine(line, 0, line.Length, SqlClassifier.Code), state);
+            Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());
         }
 
         // ------------------------------------------------------------------ speed
