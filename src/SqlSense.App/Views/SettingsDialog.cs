@@ -241,7 +241,7 @@ namespace SqlSense.App.Views
             // The way back is always said: a back-end that fails at start-up leaves this dialog out of reach.
             var text = "Takes effect the next time the app starts. Software uses less memory and draws on the processor.\n" +
                 (_renderingEnvironment != null
-                    ? $"{RenderingSetting.EnvironmentVariable}={_renderingEnvironment} is set in the environment and wins over this choice (\"auto\" there undoes any choice)."
+                    ? $"{RenderingSetting.EnvironmentVariable}={_renderingEnvironment} is set and wins over this choice (\"auto\" there undoes it)."
                     : $"If the app then fails to start: run it with {RenderingSetting.EnvironmentVariable}=auto, or take \"rendering\" out of settings.json.");
             RenderingNoteText = text;
             return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = Ui.Small, Opacity = Ui.Muted, MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
