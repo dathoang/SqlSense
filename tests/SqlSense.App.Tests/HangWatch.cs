@@ -13,17 +13,18 @@ namespace SqlSense.App.Tests
     {
         /// <summary>
         /// For <c>[AvaloniaFact(Timeout = TestLimits.Async)]</c> on a test that awaits: xUnit fails the test by
-        /// name and the run goes on. xUnit has this for async tests only (a test that returns nothing and carries a
-        /// timeout fails at once), so the others have <see cref="HangWatch"/> alone. Generous: the slowest of them
+        /// name and the run goes on. xUnit has this for async tests only (on a test that returns nothing the timeout
+        /// does nothing), so the others have <see cref="HangWatch"/> alone. Generous: the slowest of them
         /// takes about a second.
         /// </summary>
         public const int Async = 60_000;
 
         /// <summary>
         /// For any test at all, in seconds. Well above the slowest one (the large script in ColorizerTests: 2 s, and
-        /// 40 s was seen on a machine with every core taken several times over).
+        /// 40 s was seen on a machine with every core taken several times over), and short enough to speak before an
+        /// outer limit on the whole run does (dotnet test notices a stopped test process up to a minute late).
         /// </summary>
-        public const int Any = 180;
+        public const int Any = 120;
     }
 
     /// <summary>
@@ -63,16 +64,20 @@ namespace SqlSense.App.Tests
 
         /// <summary>SQLSENSE_TEST_HANG_SECONDS overrides the limit (a slower machine, or trying the watch itself).</summary>
         private static int Seconds =>
-            int.TryParse(Environment.GetEnvironmentVariable("SQLSENSE_TEST_HANG_SECONDS"), out var seconds) && seconds > 0 ? seconds : TestLimits.Any;
+            int.TryParse(Environment.GetEnvironmentVariable("SQLSENSE_TEST_HANG_SECONDS"), out var seconds) && seconds > 0 ? Math.Min(seconds, 24 * 3600) : TestLimits.Any;
 
         private static void Expired(object state)
         {
             var name = (string)state;
+            // Someone is looking at it: a breakpoint is not a hang.
+            if (System.Diagnostics.Debugger.IsAttached) return;
             // A timer that fired as its test ended: that test is not what is running any more.
             lock (Gate) if (!ReferenceEquals(_running, name)) return;
             var message = $"SqlSense.App.Tests: HUNG TEST: {name} was still running after {Seconds} s. The run is stopped here; the tests after it did not run.";
             try
             {
+                // dotnet test shows the runner's diagnostic messages, not the test process's error output.
+                try { Xunit.TestContext.Current.SendDiagnosticMessage(message); } catch (Exception) { }
                 Console.Error.WriteLine(message);
                 Console.Error.Flush();
             }

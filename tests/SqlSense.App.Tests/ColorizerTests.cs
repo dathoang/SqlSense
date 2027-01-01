@@ -262,7 +262,9 @@ namespace SqlSense.App.Tests
             // Generous: these are there to catch a return to work that grows with the script on every key.
             Assert.True(typeTop < 150, $"a key at the top took {typeTop:F1} ms");
             Assert.True(typeEnd < 150, $"a key at the end took {typeEnd:F1} ms");
-            Assert.True(jump < 5000, $"the jump to the end took {jump:F0} ms");
+            // A quarter of a second on a quiet machine, and now and then 3 to 12 s on one whose cores are all taken
+            // several times over: the limit is for work that has grown with the script, not for a busy machine.
+            Assert.True(jump < 30000, $"the jump to the end took {jump:F0} ms");
         }
     }
 }

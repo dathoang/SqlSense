@@ -71,7 +71,7 @@ namespace SqlSense.App.Tests
             return (window, editor);
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task The_self_check_waits_for_the_list_and_leaves_it_open()
         {
             var (window, editor) = Shown();
@@ -80,7 +80,7 @@ namespace SqlSense.App.Tests
             Assert.NotNull(editor.OpenSuggestions);
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task The_self_check_tells_a_list_closed_by_a_lost_focus_from_an_empty_one()
         {
             // The window stops being the one in front each time the list is open, which closes it (as it should). The
