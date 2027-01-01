@@ -291,6 +291,36 @@ namespace SqlSense.Data.Tests
         }
 
         [Fact]
+        public void A_go_line_inside_a_comment_or_a_string_is_not_a_separator()
+        {
+            // Splitting here would send "DELETE FROM dbo.Orders" to the server as a live statement.
+            var commented = "SELECT 1\n/*\nUPDATE t SET a = 1\nGO\nDELETE FROM dbo.Orders\n*/\nSELECT 2\nGO\nSELECT 3";
+            var batches = ScriptBatches.Split(commented);
+            Assert.Equal(2, batches.Count);
+            Assert.Equal("SELECT 1\n/*\nUPDATE t SET a = 1\nGO\nDELETE FROM dbo.Orders\n*/\nSELECT 2\n", batches[0].Text);
+            Assert.Equal("SELECT 3", batches[1].Text);
+            Assert.Equal(9, batches[1].FirstLine);
+
+            // Nested comments, and a comment that closes on the GO line's own line.
+            Assert.Single(ScriptBatches.Split("/* a /* b */\nGO\n*/ SELECT 1"));
+            Assert.Single(ScriptBatches.Split("/*\nGO */ SELECT 1"));
+            // A comment that opens and closes on one line changes nothing; one that opens after code does.
+            Assert.Equal(2, ScriptBatches.Split("SELECT 1 /* x */\nGO\nSELECT 2").Count);
+            Assert.Single(ScriptBatches.Split("SELECT 1 /* x\nGO\n*/"));
+            // "/*" in a line comment or a string opens nothing.
+            Assert.Equal(2, ScriptBatches.Split("SELECT 1 -- /* not one\nGO\nSELECT 2").Count);
+            Assert.Equal(2, ScriptBatches.Split("SELECT '/*'\nGO\nSELECT 2").Count);
+            // A string over several lines.
+            Assert.Single(ScriptBatches.Split("SELECT 'a\nGO\nb'"));
+            Assert.Equal(2, ScriptBatches.Split("SELECT 'it''s'\nGO\nSELECT 2").Count);
+            // Windows line ends.
+            Assert.Single(ScriptBatches.Split("/*\r\nGO\r\n*/\r\nSELECT 1\r\n"));
+            Assert.Equal(2, ScriptBatches.Split("SELECT 1\r\n/* x */\r\nGO\r\nSELECT 2").Count);
+            // A comment never closed: the rest is one batch, and the server says what is wrong with it.
+            Assert.Single(ScriptBatches.Split("SELECT 1\n/*\nGO\nSELECT 2"));
+        }
+
+        [Fact]
         public void Scripts_keep_their_encoding()
         {
             var path = Path.Combine(Folder, "a.sql");
