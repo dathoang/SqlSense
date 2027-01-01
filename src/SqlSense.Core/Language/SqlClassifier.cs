@@ -493,7 +493,7 @@ namespace SqlSense.Core.Language
             if (SqlVocabulary.IsDataType(word) && IsTypePosition(c, k)) return SqlClass.DataType;
 
             // CHAR(13) and NCHAR(160): the two functions that are also types (and so not in FunctionNames).
-            if (beforeParen && IsCharFunction(word) && IsCall(c, word, prev, next) && !MayBeCharType(c, k, prev)) return SqlClass.Function;
+            if (beforeParen && IsCharFunction(word) && IsCall(c, word, prev, next) && !MayBeCharType(c, prev, next)) return SqlClass.Function;
 
             if (AlwaysKeywords.Contains(word)) return SqlClass.Keyword;
             return IsSoftKeyword(c, k, word, prev, next, out var cls) ? cls : SqlClass.Identifier;
@@ -503,19 +503,20 @@ namespace SqlSense.Core.Language
             string.Equals(word, "char", StringComparison.OrdinalIgnoreCase) || string.Equals(word, "nchar", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Where char( may be the type though the line does not show it: at the start of a line ("char(8), d, 112)"
-        /// after a line that ends in "CONVERT("), after an AS that starts one ("AS char(10))" of a CAST begun above),
-        /// and in "CREATE PARTITION FUNCTION pf (char(3))". Left plain there.
+        /// Where char( may be the type though the line cannot show it: at the start of a line ("char(8), d, 112)"
+        /// after a line that ends in "CONVERT("), or after an AS that starts one ("AS char(10))" of a CAST begun
+        /// above), with a length and nothing of an expression after it. Left plain there; "CHAR(13) + CHAR(10)",
+        /// "CHAR(@code)" and "AS CHAR(65) + 'x'" are calls.
         /// </summary>
-        private static bool MayBeCharType(LineContext c, int k, int prev)
+        private static bool MayBeCharType(LineContext c, int prev, int open)
         {
-            if (prev < 0) return true;
-            if (c.IsWord(prev, "AS") && c.Step(prev, -1) < 0) return true;
-            if (!c.IsChar(prev, '(')) return false;
-            var name = c.Step(prev, -1);
-            if (name < 0 || !(c.Kind(name) == Tok.Quoted || c.Kind(name) == Tok.Word)) return false;
-            var function = c.Step(FirstPart(c, name), -1);
-            return c.IsWord(function, "FUNCTION") && c.IsWord(c.Step(function, -1), "PARTITION");
+            if (prev >= 0 && !(c.IsWord(prev, "AS") && c.Step(prev, -1) < 0)) return false;
+            var length = c.Step(open, 1);
+            if (c.Kind(length) != Tok.Number && !c.IsWord(length, "max")) return false;
+            var close = c.Step(length, 1);
+            if (!c.IsChar(close, ')')) return false;
+            var after = c.Step(close, 1);
+            return after < 0 || c.IsChar(after, ',') || c.IsChar(after, ')') || c.IsAnyWord(after, "NOT", "NULL", "COLLATE");
         }
 
         private static bool IsSystemSchema(string word) =>
@@ -587,11 +588,11 @@ namespace SqlSense.Core.Language
             {
                 switch (c.Kind(k))
                 {
-                    case Tok.Number:
-                        // "ON log (a LANGUAGE 1033)" of a full-text index: a column and its language.
+                    case Tok.Number: case Tok.String:
+                        // "ON log (a LANGUAGE 1033, b LANGUAGE 'English')" of a full-text index: a column and its language.
                         if (c.IsWord(c.Step(k, -1), "LANGUAGE")) break;
                         return true;
-                    case Tok.String: case Tok.Variable: case Tok.Operator:
+                    case Tok.Variable: case Tok.Operator:
                         return true;
                     case Tok.Punctuation:
                         if (c.IsChar(k, '.') || c.IsChar(k, '(')) return true;
@@ -696,7 +697,15 @@ namespace SqlSense.Core.Language
                 return false;
             }
             // "CONVERT(date, x)", and "IDENTITY(int, 1, 1)" in SELECT … INTO.
-            if (c.IsChar(prev, '(')) return c.IsAnyWord(c.Step(k, -2), "CONVERT", "TRY_CONVERT", "IDENTITY");
+            if (c.IsChar(prev, '('))
+            {
+                var before = c.Step(k, -2);
+                if (c.IsAnyWord(before, "CONVERT", "TRY_CONVERT", "IDENTITY")) return true;
+                // "CREATE PARTITION FUNCTION pf (char(3))": the type of the values it divides.
+                if (before < 0 || (c.Kind(before) != Tok.Quoted && c.Kind(before) != Tok.Word)) return false;
+                var function = c.Step(FirstPart(c, before), -1);
+                return c.IsWord(function, "FUNCTION") && c.IsWord(c.Step(function, -1), "PARTITION");
+            }
             if (c.IsWord(prev, "FROM")) return c.IsWord(c.Step(-1, 1), "CREATE") && c.IsWord(c.Step(-1, 2), "TYPE");
             if (c.IsName(prev))
             {

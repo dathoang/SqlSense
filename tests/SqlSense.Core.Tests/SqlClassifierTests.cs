@@ -313,9 +313,28 @@ namespace SqlSense.Core.Tests
         // … while in a call of the built-in one it is still a value and its alias.
         [InlineData("DECLARE @x int = TRIM(@a AS date)", "date", SqlClass.Identifier)]
         [InlineData("CREATE PROC p AS SELECT CONCAT(@a AS date)", "date", SqlClass.Identifier)]
+        // In a partition function it can only be the type.
+        [InlineData("CREATE PARTITION FUNCTION pf (char(3)) AS RANGE LEFT FOR VALUES ('a')", "char", SqlClass.DataType)]
+        [InlineData("CREATE PARTITION FUNCTION dbo.[pf] (nchar(3))", "nchar", SqlClass.DataType)]
+        [InlineData("CREATE PARTITION FUNCTION pf (int) AS RANGE RIGHT FOR VALUES (1, 100)", "int", SqlClass.DataType)]
+        [InlineData("CREATE PARTITION FUNCTION pf (datetime2(3)) AS RANGE RIGHT", "datetime2", SqlClass.DataType)]
+        [InlineData("SELECT $PARTITION.pf(date) FROM t", "date", SqlClass.Identifier)]
+        [InlineData("SELECT dbo.fn(date), function pf (int) FROM t", "date", SqlClass.Identifier)]
+        [InlineData("CREATE FUNCTION dbo.pf (date) RETURNS int", "date", SqlClass.Identifier)]
         // char( where the type cannot be told from the function on this line: plain.
-        [InlineData("CREATE PARTITION FUNCTION pf (char(3)) AS RANGE LEFT FOR VALUES ('a')", "char", SqlClass.Identifier)]
-        [InlineData("CREATE PARTITION FUNCTION dbo.[pf] (nchar(3))", "nchar", SqlClass.Identifier)]
+        [InlineData("        nchar(max)", "nchar", SqlClass.Identifier)]
+        [InlineData("        NCHAR(160),", "NCHAR", SqlClass.Identifier)]
+        [InlineData("        char(8) NOT NULL,", "char", SqlClass.Identifier)]
+        [InlineData("        AS char(10) COLLATE Latin1_General_CI_AS)", "char", SqlClass.Identifier)]
+        // … but a call that starts a line is a call when its argument, or what follows it, says so.
+        [InlineData("    CHAR(13) + CHAR(10) AS crlf,", "CHAR", SqlClass.Function)]
+        [InlineData("    CHAR(13) + 'x'", "CHAR", SqlClass.Function)]
+        [InlineData("    CHAR(@code)", "CHAR", SqlClass.Function)]
+        [InlineData("    CHAR(65 + n)", "CHAR", SqlClass.Function)]
+        [InlineData("    AS CHAR(65) + 'x'", "CHAR", SqlClass.Function)]
+        [InlineData("    NCHAR(160) AS nbsp,", "NCHAR", SqlClass.Function)]
+        [InlineData("    CHAR(n),", "CHAR", SqlClass.Function)]
+        [InlineData("    AS NCHAR(@c))", "NCHAR", SqlClass.Function)]
         [InlineData("        AS char(10))", "char", SqlClass.Identifier)]
         [InlineData("        char(8), d, 112)", "char", SqlClass.Identifier)]
         [InlineData("    nchar(2)", "nchar", SqlClass.Identifier)]
@@ -330,6 +349,10 @@ namespace SqlSense.Core.Tests
         // A full-text index's column and its language are no expression.
         [InlineData("    ON log (a LANGUAGE 1033)", "log", SqlClass.Identifier)]
         [InlineData("    ON log (a LANGUAGE 1033, b LANGUAGE 0x0409)", "log", SqlClass.Identifier)]
+        [InlineData("    ON log (a LANGUAGE 'English')", "log", SqlClass.Identifier)]
+        [InlineData("    ON log (a LANGUAGE 1033, b LANGUAGE 'English')", "log", SqlClass.Identifier)]
+        [InlineData("    ON LOG(a.x, 'English')", "LOG", SqlClass.Function)]
+        [InlineData("    ON ISNULL(language, 'English')", "ISNULL", SqlClass.Function)]
         [InlineData("    ON LOG(a.x + 1033)", "LOG", SqlClass.Function)]
         [InlineData("    ON ISNULL(a.language, 1033)", "ISNULL", SqlClass.Function)]
         // TABLESAMPLE in its other forms.
