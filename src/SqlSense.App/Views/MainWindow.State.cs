@@ -333,7 +333,7 @@ namespace SqlSense.App.Views
                 {
                     AppFileWritten(_state.SettingsPath);
                     ApplySettings(systemObjects);
-                    _status.Text = "Settings saved.";
+                    _status.Text = dialog.SavedMessage;
                 }
                 if (dialog.OpenFileRequested) OpenSettingsFile();
             }

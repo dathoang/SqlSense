@@ -168,8 +168,16 @@ namespace SqlSense.App.Tests
             window.CloseWithoutAsking();
         }
 
-        [AvaloniaFact]
-        public async Task An_insert_script_of_results_opens_on_the_connection_of_those_results()
+        /// <summary>
+        /// "pool": the text is written on a pool thread, as in the app, and arrives before or after the other query
+        /// is picked: both are right. The other two fix the order: "early" within the click, "late" once production
+        /// is in front.
+        /// </summary>
+        [AvaloniaTheory]
+        [InlineData("pool")]
+        [InlineData("early")]
+        [InlineData("late")]
+        public async Task An_insert_script_of_results_opens_on_the_connection_of_those_results(string arrives)
         {
             using var files = new TempFiles();
             var window = Window(files);
@@ -185,20 +193,35 @@ namespace SqlSense.App.Tests
             dev.Results.Script = "SELECT * FROM dbo.People";
             dev.Results.AddResult(set);
             Dispatcher.UIThread.RunJobs();
+            var late = new TaskCompletionSource<string>();
+            Func<string> write = null;
+            if (arrives == "early") dev.Results.ScriptSource = w => Task.FromResult(w());
+            else if (arrives == "late")
+                dev.Results.ScriptSource = w =>
+                {
+                    write = w;
+                    return late.Task;
+                };
             var item = dev.Results.ViewAt(0).Grid.ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "INSERT script in a new query");
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            // The script is written in the background; production is in front when it is ready.
+            Assert.Equal(arrives == "early" ? 3 : arrives == "late" ? 2 : window.TabCount, window.TabCount);
+            // The script is written in the background; production may well be in front when it is ready.
             window.Select(prod);
+            if (arrives == "late") late.SetResult(write());
             for (var i = 0; i < 200 && window.TabCount < 3; i++)
             {
                 await Task.Delay(25);
                 Dispatcher.UIThread.RunJobs();
             }
 
-            Assert.Equal(3, window.TabCount);
-            Assert.Contains("INSERT INTO", window.Active.Editor.Text);
-            Offline(window.Active, "dev", "devbox");
+            // The new query, whichever one is in front: the script opens in front of what was there when it came.
+            var script = Assert.Single(window.Tabs, t => t != dev && t != prod);
+            Assert.Contains("INSERT INTO", script.Editor.Text);
+            Offline(script, "dev", "devbox");
+            if (arrives == "early") Assert.Same(prod, window.Active);
+            else if (arrives == "late") Assert.Same(script, window.Active);
             Assert.Equal("SELECT 2", prod.Editor.Text);
+            Assert.Equal("SELECT * FROM dbo.People", dev.Editor.Text);
             window.CloseWithoutAsking();
         }
 
@@ -414,8 +437,12 @@ namespace SqlSense.App.Tests
 
         // ------------------------------------------------------------------ results
 
-        /// <summary>Shows a result in the tab, stamped as a run stamps it (or not at all), and asks for its INSERT script.</summary>
-        private static void ClickInsertScript(QueryTab tab, SqlSense.Schema.SsmsConnectionInfo connection = null, string database = null)
+        /// <summary>
+        /// Shows a result in the tab, stamped as a run stamps it (or not at all), and asks for its INSERT script. The
+        /// text is held back until the action returned is called, which gives the query it opened in: what a test does
+        /// in between happens while the script is being written, whichever thread would have been the faster one.
+        /// </summary>
+        private static Func<QueryTab> ClickInsertScript(MainWindow window, QueryTab tab, SqlSense.Schema.SsmsConnectionInfo connection = null, string database = null)
         {
             var set = new ResultSet { Columns = new[] { "Id", "Name" }, RightAlign = new[] { true, false }, Types = new[] { "int", "nvarchar" }, Total = 1, Connection = connection, Database = database };
             set.Rows.Add(new object[] { 1, "Ann" });
@@ -424,18 +451,25 @@ namespace SqlSense.App.Tests
             tab.Results.Script = "SELECT * FROM dbo.People";
             tab.Results.AddResult(set);
             Dispatcher.UIThread.RunJobs();
+            var text = new TaskCompletionSource<string>();
+            Func<string> write = null;
+            tab.Results.ScriptSource = w =>
+            {
+                write = w;
+                return text.Task;
+            };
+            var before = window.Tabs.ToArray();
             tab.Results.ViewAt(0).Grid.ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "INSERT script in a new query")
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        }
-
-        private static async Task Opened(MainWindow window, int tabs)
-        {
-            for (var i = 0; i < 200 && window.TabCount < tabs; i++)
+            tab.Results.ScriptSource = null;
+            Assert.NotNull(write);
+            Assert.Equal(before, window.Tabs);
+            return () =>
             {
-                await Task.Delay(25);
+                text.SetResult(write());
                 Dispatcher.UIThread.RunJobs();
-            }
-            Assert.Equal(tabs, window.TabCount);
+                return Assert.Single(window.Tabs.Except(before));
+            };
         }
 
         [AvaloniaFact]
@@ -449,12 +483,14 @@ namespace SqlSense.App.Tests
 
             // Closed while the script is written.
             window.Select(dev);
-            ClickInsertScript(dev, dev.Connection, "DevDb");
+            var arrive = ClickInsertScript(window, dev, dev.Connection, "DevDb");
             await window.CloseAsync(dev);
             Assert.Equal(1, window.TabCount);
-            await Opened(window, 2);
-            Assert.Null(window.Active.Connection);
-            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            var script = arrive();
+            Assert.Equal(2, window.TabCount);
+            Assert.Same(script, window.Active);
+            Assert.Null(script.Connection);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", script.Editor.Text);
             Assert.Equal(MainWindow.NoConnectionForScript, window.StatusText);
 
             // Results of a run on development, in a query that has since moved to production.
@@ -462,25 +498,25 @@ namespace SqlSense.App.Tests
             moved.Editor.Text = "SELECT * FROM dbo.People";
             var ranOn = moved.Connection;
             moved.UseConnection("prod");
-            ClickInsertScript(moved, ranOn, "Sales");
-            await Opened(window, 4);
-            Assert.NotSame(moved, window.Active);
-            Assert.Null(window.Active.Connection);
-            Assert.StartsWith("USE Sales\nGO\nINSERT INTO", window.Active.Editor.Text);
+            script = ClickInsertScript(window, moved, ranOn, "Sales")();
+            Assert.Equal(4, window.TabCount);
+            Assert.Same(script, window.Active);
+            Assert.Null(script.Connection);
+            Assert.StartsWith("USE Sales\nGO\nINSERT INTO", script.Editor.Text);
 
             // Same connection, another database picked since the run: it opens there, and says which database it means.
             var same = On(window, "dev", "devbox");
             same.Editor.Text = "SELECT * FROM dbo.People";
             same.UseDatabase("Other");
-            ClickInsertScript(same, same.Connection, "DevDb");
-            await Opened(window, 6);
-            Assert.Same(same.Connection, window.Active.Connection);
-            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            script = ClickInsertScript(window, same, same.Connection, "DevDb")();
+            Assert.Equal(6, window.TabCount);
+            Assert.Same(same.Connection, script.Connection);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", script.Editor.Text);
             window.CloseWithoutAsking();
         }
 
         [AvaloniaFact]
-        public async Task An_insert_script_is_for_the_database_its_result_was_read_in()
+        public void An_insert_script_is_for_the_database_its_result_was_read_in()
         {
             using var files = new TempFiles();
             var window = Window(files);
@@ -492,19 +528,20 @@ namespace SqlSense.App.Tests
             Assert.Same(tab.Connection, origin.Connection);
             Assert.Equal("Sales", origin.Database);
 
-            ClickInsertScript(tab, tab.Connection, "Sales");
-            await Opened(window, 2);
-            Assert.Same(tab.Connection, window.Active.Connection);
-            Assert.Equal("Sales", window.Active.Database);
+            var script = ClickInsertScript(window, tab, tab.Connection, "Sales")();
+            Assert.Equal(2, window.TabCount);
+            Assert.Same(tab.Connection, script.Connection);
+            Assert.Equal("Sales", script.Database);
             // The new query is in that database already: no USE, and certainly not one for where the run started.
-            Assert.StartsWith("INSERT INTO", window.Active.Editor.Text);
+            Assert.StartsWith("INSERT INTO", script.Editor.Text);
 
             // An earlier result of the same run, read before the USE: its script says so.
             window.Select(tab);
-            ClickInsertScript(tab, tab.Connection, "DevDb");
-            await Opened(window, 3);
-            Assert.Equal("Sales", window.Active.Database);
-            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            var earlier = ClickInsertScript(window, tab, tab.Connection, "DevDb")();
+            Assert.Equal(3, window.TabCount);
+            Assert.NotSame(script, earlier);
+            Assert.Equal("Sales", earlier.Database);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", earlier.Editor.Text);
 
             // A result no run stamped is the query's own, as the query is when the script is asked for.
             origin = MainWindow.ResultOrigin(tab, new ResultSet());
@@ -514,7 +551,7 @@ namespace SqlSense.App.Tests
         }
 
         [AvaloniaFact]
-        public async Task What_an_insert_script_is_for_is_settled_when_it_is_asked_for()
+        public void What_an_insert_script_is_for_is_settled_when_it_is_asked_for()
         {
             using var files = new TempFiles();
             var window = Window(files);
@@ -522,13 +559,14 @@ namespace SqlSense.App.Tests
             tab.Editor.Text = "SELECT * FROM dbo.People";
 
             // Asked for on development; before the script is written, the query is on production with other results.
-            ClickInsertScript(tab);
+            var arrive = ClickInsertScript(window, tab);
             tab.UseConnection("prod");
             tab.Results.Clear();
-            await Opened(window, 2);
-            Assert.NotSame(tab, window.Active);
-            Assert.Null(window.Active.Connection);
-            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            var script = arrive();
+            Assert.Equal(2, window.TabCount);
+            Assert.Same(script, window.Active);
+            Assert.Null(script.Connection);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", script.Editor.Text);
             Assert.Equal(MainWindow.NoConnectionForScript, window.StatusText);
             Offline(tab, "prod", "prodbox");
             window.CloseWithoutAsking();

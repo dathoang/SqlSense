@@ -30,7 +30,17 @@ namespace SqlSense.App.Views
         private static readonly string[] CaseValues = { nameof(KeywordCasing.Upper), nameof(KeywordCasing.Lower), nameof(KeywordCasing.AsIs) };
         private static readonly string[] CaseLabels = { "UPPER", "lower", "As written" };
 
+        /// <summary>One for each of <see cref="RenderingSetting.Values"/>, in that order.</summary>
+        private static readonly string[] RenderingLabels =
+        {
+            "Automatic (graphics card)", "Software (less memory)",
+            "OpenGL, GLX (troubleshooting)", "OpenGL, EGL (troubleshooting)", "Vulkan (troubleshooting)",
+        };
+
+        internal const string RenderingKey = SettingsFile.AppSection + "." + RenderingSetting.Name;
+
         private readonly AppState _state;
+        private readonly string _renderingEnvironment;
         private readonly List<Option> _options = new List<Option>();
         private readonly Dictionary<string, Control> _controls = new Dictionary<string, Control>(StringComparer.Ordinal);
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = Ui.Small, Opacity = Ui.Muted };
@@ -42,9 +52,20 @@ namespace SqlSense.App.Views
         /// <summary>The user asked for the file itself.</summary>
         public bool OpenFileRequested { get; private set; }
 
+        /// <summary>What to say once saved: also that a changed rendering choice waits for the next start.</summary>
+        public string SavedMessage { get; private set; } = "Settings saved.";
+
         public SettingsDialog(AppState state)
+            : this(state, RenderingSetting.Applies, Environment.GetEnvironmentVariable(RenderingSetting.EnvironmentVariable))
+        {
+        }
+
+        /// <param name="rendering">Whether the rendering choice is offered: it only does something on Linux.</param>
+        /// <param name="renderingEnvironment">SQLSENSE_RENDERING as the app was started with it.</param>
+        internal SettingsDialog(AppState state, bool rendering, string renderingEnvironment)
         {
             _state = state;
+            _renderingEnvironment = RenderingSetting.Known(renderingEnvironment);
             Title = "Settings";
             SizeToContent = SizeToContent.WidthAndHeight;
             CanResize = false;
@@ -57,11 +78,13 @@ namespace SqlSense.App.Views
             var hasComments = false;
             var settings = SqlSenseSettings.Current;
             var maxRows = state.MaxRows;
+            var renderingNow = RenderingSetting.Auto;
             try
             {
                 var file = SettingsFile.Read(state.SettingsPath, out hasComments);
                 settings = SqlSenseSettings.FromJson(SettingsFile.EngineSection(file, false));
                 maxRows = AppState.MaxRowsIn(file[SettingsFile.AppSection] as System.Text.Json.Nodes.JsonObject);
+                renderingNow = RenderingSetting.In(file[SettingsFile.AppSection] as System.Text.Json.Nodes.JsonObject);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
             {
@@ -83,7 +106,6 @@ namespace SqlSense.App.Views
             left.Children.Add(Number("general", "schemaCacheMinutes", "Keep metadata for (minutes)", settings.SchemaCacheMinutes, 1, 100_000));
             left.Children.Add(Caption("Results"));
             left.Children.Add(Number(SettingsFile.AppSection, "maxRows", "Rows kept per result", maxRows, 1, int.MaxValue));
-
             var right = Column();
             right.Children.Add(Caption("Formatting"));
             right.Children.Add(Choice("formatting", "keywordCase", "Keywords", format.KeywordCase.ToString()));
@@ -139,6 +161,17 @@ namespace SqlSense.App.Views
 
             var root = new StackPanel { Margin = new Thickness(Ui.Space4), Spacing = Ui.Space4 };
             root.Children.Add(columns);
+            if (rendering)
+            {
+                // Under both columns: its note needs the width.
+                var display = new StackPanel { Spacing = Ui.Space1 };
+                display.Children.Add(Caption("Display"));
+                var choice = Rendering(renderingNow);
+                choice.HorizontalAlignment = HorizontalAlignment.Left;
+                display.Children.Add(choice);
+                display.Children.Add(RenderingNote());
+                root.Children.Add(display);
+            }
             root.Children.Add(_status);
             root.Children.Add(buttons);
             Content = root;
@@ -185,6 +218,38 @@ namespace SqlSense.App.Views
             return Row(label, box);
         }
 
+        private Control Rendering(string current)
+        {
+            var box = Ui.Field(new ComboBox { Width = 236 });
+            foreach (var text in RenderingLabels) box.Items.Add(text);
+            var index = Array.IndexOf(RenderingSetting.Values, current);
+            box.SelectedIndex = index;
+            Add(SettingsFile.AppSection, RenderingSetting.Name, "Rendering", box, () =>
+            {
+                if (box.SelectedIndex < 0 || box.SelectedIndex == index) return null;
+                var value = RenderingSetting.Values[box.SelectedIndex];
+                // The default is not written: a file without the value means the same, and stays as short as it was.
+                return value == RenderingSetting.Auto
+                    ? SettingChange.Remove(SettingsFile.AppSection, RenderingSetting.Name)
+                    : new SettingChange(SettingsFile.AppSection, RenderingSetting.Name, value);
+            });
+            return Row("Rendering", box);
+        }
+
+        private TextBlock RenderingNote()
+        {
+            // The way back is always said: a back-end that fails at start-up leaves this dialog out of reach.
+            var text = "Takes effect the next time the app starts. Software uses less memory and draws on the processor.\n" +
+                (_renderingEnvironment != null
+                    ? $"{RenderingSetting.EnvironmentVariable}={_renderingEnvironment} is set in the environment and wins over this choice (\"auto\" there undoes any choice)."
+                    : $"If the app then fails to start: run it with {RenderingSetting.EnvironmentVariable}=auto, or take \"rendering\" out of settings.json.");
+            RenderingNoteText = text;
+            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = Ui.Small, Opacity = Ui.Muted, MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
+        }
+
+        /// <summary>The note under the rendering choice; null when the choice isn't offered.</summary>
+        internal string RenderingNoteText { get; private set; }
+
         private static Control Row(string label, Control field)
         {
             var row = new DockPanel { MinHeight = Ui.ControlHeight + Ui.Space1 };
@@ -204,6 +269,9 @@ namespace SqlSense.App.Views
 
         /// <summary>The control of an option by its name in the file ("formatting.keywordCase"), for the tests.</summary>
         internal Control ControlOf(string key) => _controls[key];
+
+        /// <summary>Whether the option is offered here.</summary>
+        internal bool Has(string key) => _controls.ContainsKey(key);
 
         // ------------------------------------------------------------------ save
 
@@ -234,6 +302,10 @@ namespace SqlSense.App.Views
                 return;
             }
             _state.ReloadSettings();
+            if (changes.Any(c => c.Section == SettingsFile.AppSection && c.Name == RenderingSetting.Name))
+                SavedMessage = _renderingEnvironment != null
+                    ? $"Settings saved. Rendering stays \"{_renderingEnvironment}\" while {RenderingSetting.EnvironmentVariable} is set."
+                    : "Settings saved. Restart to apply the rendering choice.";
             Saved = true;
             Close();
         }
