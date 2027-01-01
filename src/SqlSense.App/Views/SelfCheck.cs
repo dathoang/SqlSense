@@ -33,18 +33,11 @@ namespace SqlSense.App.Views
                 // SQLSENSE_SELFCHECK_WAIT: milliseconds to wait first, for the default connection's metadata to load.
                 if (int.TryParse(Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_WAIT"), out var wait)) await Task.Delay(wait);
                 tab.Editor.CaretOffset = tab.Editor.Text.Length;
-                tab.Editor.ShowSuggestions(true);
-                await Task.Delay(700);
-                var suggestions = tab.Editor.OpenSuggestions?.Count ?? 0;
-                var first = tab.Editor.OpenSuggestions?.FirstOrDefault()?.Text;
-                var started = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds - 700;
-                var list = tab.Editor.SuggestionList;
-                if (list != null && list.Bounds.Width > 0)
-                    using (var popup = new RenderTargetBitmap(new PixelSize((int)list.Bounds.Width, (int)list.Bounds.Height)))
-                    {
-                        popup.Render(list);
-                        popup.Save(path + ".list.png", new PngBitmapEncoderOptions());
-                    }
+                var (suggestions, first, list) = await SuggestionsAsync(window, tab.Editor, path + ".list.png");
+                // Until the list was there to be used (or given up on).
+                var started = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+                // Accepting needs no picture, so no waiting: a list that was closed meanwhile is opened again here.
+                if (suggestions > 0 && tab.Editor.OpenSuggestions == null) tab.Editor.ShowSuggestions(true);
                 tab.Editor.AcceptSelected();
                 var accepted = first != null && tab.Editor.Text.EndsWith(first, StringComparison.Ordinal);
                 MemoryReport.Mark("suggestions");
@@ -91,7 +84,7 @@ namespace SqlSense.App.Views
                 // SQLSENSE_SELFCHECK_MEMORY=1 (or "steps"): where the memory is, in <picture>.mem.txt (see MemoryReport).
                 var memory = Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_MEMORY");
                 if (memory == "1" || memory == "steps") File.WriteAllText(path + ".mem.txt", MemoryReport.Build());
-                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} first={first} accepted={accepted} readyMs={started:0} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
+                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} list={list} first={first} accepted={accepted} readyMs={started:0} rendering={RenderingMode(Environment.GetEnvironmentVariable("SQLSENSE_RENDERING"))} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
             }
             catch (Exception ex)
             {
@@ -110,6 +103,86 @@ namespace SqlSense.App.Views
             {
                 Dispatcher.UIThread.Post(window.CloseWithoutAsking);
             }
+        }
+
+        private const int ListAttempts = 3;
+        private const int ListTimeout = 3000;
+
+        /// <summary>
+        /// Asks for suggestions at the caret and waits for the list to be drawn, for its picture (none when
+        /// <paramref name="picture"/> is null). The list closes when the window stops being the one in front, as it
+        /// should, and on a real desktop anything can take the focus while this runs. So what the engine offers is read
+        /// as soon as the list is asked for, the wait is only for the picture, and List says what became of the list:
+        /// shown, empty (nothing was offered), lostfocus (closed every time because the window was no longer in
+        /// front), closed (closed every time by something else: worth a look) or timeout (open, never laid out).
+        /// </summary>
+        internal static async Task<(int Count, string First, string List)> SuggestionsAsync(Avalonia.Controls.Window window, SqlSense.App.Editor.SqlEditor editor, string picture)
+        {
+            var deactivated = false;
+            EventHandler lostFocus = (s, e) => deactivated = true;
+            window.Deactivated += lostFocus;
+            try
+            {
+                var count = 0;
+                string first = null;
+                var list = "empty";
+                for (var attempt = 1; attempt <= ListAttempts; attempt++)
+                {
+                    deactivated = false;
+                    editor.ShowSuggestions(true);
+                    var open = editor.OpenSuggestions;
+                    if (open == null) break;
+                    count = open.Count;
+                    first = open.FirstOrDefault()?.Text;
+                    var laidOut = await WaitForAsync(() => editor.SuggestionList == null || editor.SuggestionList.Bounds.Width > 0, ListTimeout);
+                    // One more turn of the dispatcher, for the rows to be in the list before its picture is taken.
+                    if (laidOut) await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    var popup = editor.SuggestionList;
+                    if (popup == null)
+                    {
+                        list = deactivated ? "lostfocus" : "closed";
+                        continue;
+                    }
+                    if (!laidOut || popup.Bounds.Width <= 0) return (count, first, "timeout");
+                    if (picture != null)
+                        using (var bitmap = new RenderTargetBitmap(new PixelSize((int)popup.Bounds.Width, (int)popup.Bounds.Height)))
+                        {
+                            bitmap.Render(popup);
+                            bitmap.Save(picture, new PngBitmapEncoderOptions());
+                        }
+                    return (count, first, "shown");
+                }
+                return (count, first, list);
+            }
+            finally
+            {
+                window.Deactivated -= lostFocus;
+            }
+        }
+
+        /// <summary>
+        /// Waits until <paramref name="condition"/> holds, looking every few milliseconds on the calling (UI) thread;
+        /// false when it still doesn't after <paramref name="timeout"/> milliseconds.
+        /// </summary>
+        internal static async Task<bool> WaitForAsync(Func<bool> condition, int timeout)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!condition())
+            {
+                if (clock.ElapsedMilliseconds >= timeout) return false;
+                await Task.Delay(15);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// How the window was asked to be drawn, for the report (the memory figure depends on it): what
+        /// SQLSENSE_RENDERING names (software, glx, egl, vulkan or auto, in any case), and "auto" for anything else.
+        /// </summary>
+        internal static string RenderingMode(string text)
+        {
+            var mode = (text ?? "").Trim().ToLowerInvariant();
+            return mode == "software" || mode == "glx" || mode == "egl" || mode == "vulkan" ? mode : "auto";
         }
 
         /// <summary>Digits only, above zero, ten minutes at most; anything else is no wait (0).</summary>
