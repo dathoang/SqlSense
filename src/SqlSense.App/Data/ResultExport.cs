@@ -33,8 +33,10 @@ namespace SqlSense.App.Data
         public static int SheetRows(int rows) => Math.Min(rows, XlsxWriter.MaxRows - 1);
 
         /// <summary>
-        /// Writes a file so that it is either whole or not there (<see cref="AtomicFile"/>): an export that fails
-        /// leaves what was at <paramref name="path"/> as it was, and one that replaces a file keeps its permissions.
+        /// Writes a file through <see cref="AtomicFile"/>: whole or not there, so an export that fails leaves what
+        /// was at <paramref name="path"/> as it was, and one that replaces a file keeps its permissions. The one
+        /// exception is a file in a directory that takes no new files: that is written in place, and a failure half
+        /// way leaves it half written.
         /// </summary>
         public static void WriteFile(string path, Action<Stream> write) => AtomicFile.Write(path, write);
 

@@ -83,6 +83,20 @@ namespace SqlSense.App.Views
             Changed?.Invoke();
         }
 
+        /// <summary>
+        /// On a connection already resolved, under its saved name: a query opened for another one goes where that
+        /// one is, whatever the name stands for by now.
+        /// </summary>
+        public void UseConnection(string name, SsmsConnectionInfo connection)
+        {
+            if (IsRunning) return;
+            ConnectionName = name;
+            Databases = new System.Collections.Generic.List<string>();
+            _session.Use(connection);
+            Preload();
+            Changed?.Invoke();
+        }
+
         public void UseDatabase(string database)
         {
             if (IsRunning || string.IsNullOrEmpty(database) || string.Equals(database, _session.Database, StringComparison.OrdinalIgnoreCase)) return;
@@ -96,6 +110,7 @@ namespace SqlSense.App.Views
         /// <summary>Metadata for suggestions at a position: what is cached now. A miss starts a background load.</summary>
         private DatabaseSchema SchemaAt(int offset)
         {
+            if (SchemaSource != null) return SchemaSource();
             var info = _session.Info;
             if (info == null || info.Unsupported != null) return null;
             return SchemaService.Get(info, ScriptText.DatabaseFromUse(Editor.Text, offset) ?? _session.Database);
@@ -108,8 +123,23 @@ namespace SqlSense.App.Views
         /// The definition of a module (procedure, function, view, trigger) in the database the script is in at
         /// <paramref name="offset"/>; null when there is none to read. Everything that can wait runs in the background.
         /// </summary>
-        public Task<string> LoadDefinitionAsync(DbObject obj, int offset) =>
-            LoadDefinitionAsync(obj, ScriptText.DatabaseFromUse(Editor.Text, Math.Min(offset, Editor.Text.Length)));
+        /// <exception cref="OperationCanceledException">
+        /// The query moved to another connection or database while the definition was read: it belongs to where the
+        /// query was, not to where it is, so it is dropped (and <see cref="Status"/> says so).
+        /// </exception>
+        public async Task<string> LoadDefinitionAsync(DbObject obj, int offset)
+        {
+            var connection = _session.Info;
+            var database = DatabaseAt(offset);
+            var definition = await LoadDefinitionAsync(obj, ScriptText.DatabaseFromUse(Editor.Text, Math.Min(offset, Editor.Text.Length)));
+            if (ReferenceEquals(_session.Info, connection) && string.Equals(DatabaseAt(offset), database, StringComparison.OrdinalIgnoreCase)) return definition;
+            Status?.Invoke($"The connection or database changed while {obj.QualifiedName} was loading; its definition was not inserted.");
+            throw new OperationCanceledException();
+        }
+
+        /// <summary>The database the script is in at a position: the last USE before it, else the query's own.</summary>
+        private string DatabaseAt(int offset) =>
+            ScriptText.DatabaseFromUse(Editor.Text, Math.Min(Math.Max(offset, 0), Editor.Text.Length)) ?? _session.Database ?? "";
 
         /// <summary>The definition of a module in <paramref name="database"/> (null: the tab's own).</summary>
         public Task<string> LoadDefinitionAsync(DbObject obj, string database)
@@ -124,6 +154,26 @@ namespace SqlSense.App.Views
                 return connectionString == null ? null : SchemaLoader.LoadDefinition(connectionString, obj.Schema, obj.Name);
             });
         }
+
+        // What the results shown came from: the connection and database the run started on. Without a run (results
+        // put there by a test or the self-check) they count as the query's own.
+        private bool _ran;
+        private SsmsConnectionInfo _ranOn;
+        private string _ranIn;
+
+        public SsmsConnectionInfo ResultsConnection => _ran ? _ranOn : _session.Info;
+        public string ResultsDatabase => _ran ? _ranIn : _session.Database;
+
+        /// <summary>The results to come are from where the query is now; a run starts with this.</summary>
+        internal void RememberResultsSource()
+        {
+            _ran = true;
+            _ranOn = _session.Info;
+            _ranIn = _session.Database;
+        }
+
+        /// <summary>For tests: stands in for the metadata of the server.</summary>
+        internal Func<DatabaseSchema> SchemaSource { get; set; }
 
         /// <summary>For tests: stands in for the server when a definition is asked for.</summary>
         internal Func<DbObject, string, Task<string>> DefinitionSource { get; set; }
@@ -237,6 +287,7 @@ namespace SqlSense.App.Views
                 return;
             }
             IsRunning = true;
+            RememberResultsSource();
             _results.Clear();
             _results.Script = script;
             ShowResults(true);

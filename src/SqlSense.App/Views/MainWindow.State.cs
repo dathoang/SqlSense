@@ -90,10 +90,16 @@ namespace SqlSense.App.Views
         /// </summary>
         private void FitObjects()
         {
+            // Shown, it can't be dragged shut: a list no one can see, with its button pressed, helps nobody.
+            _body.ColumnDefinitions[0].MinWidth = ObjectsVisible ? MinObjectsWidth : 0;
+            var width = Math.Max(_objectsWidth, MinObjectsWidth);
             if (!ObjectsVisible) SetObjectsColumn(0);
-            else if (_opened) SetObjectsColumn(Math.Min(_objectsWidth, MaxObjectsWidth(ClientSize.Width)));
-            else SetObjectsColumn(WindowState == WindowState.Normal ? Math.Min(_objectsWidth, MaxObjectsWidth(Width)) : _objectsWidth);
+            else if (_opened) SetObjectsColumn(Math.Min(width, MaxObjectsWidth(ClientSize.Width)));
+            else SetObjectsColumn(WindowState == WindowState.Normal ? Math.Min(width, MaxObjectsWidth(Width)) : width);
         }
+
+        /// <summary>The narrowest the list is shown or remembered (as <see cref="UiState.ObjectsWidth"/>).</summary>
+        private const double MinObjectsWidth = 120;
 
         private void SetObjectsColumn(double width)
         {
@@ -109,7 +115,7 @@ namespace SqlSense.App.Views
         {
             var column = _body.ColumnDefinitions[0];
             if (!ObjectsVisible || double.IsNaN(_objectsSet) || !column.Width.IsAbsolute || Math.Abs(column.Width.Value - _objectsSet) < 0.5) return;
-            _objectsWidth = column.ActualWidth > 0 ? column.ActualWidth : column.Width.Value;
+            _objectsWidth = Math.Max(MinObjectsWidth, column.ActualWidth > 0 ? column.ActualWidth : column.Width.Value);
             _objectsSet = column.Width.Value;
         }
 
@@ -118,16 +124,40 @@ namespace SqlSense.App.Views
 
         /// <summary>At most half the window, and never narrower than it can be read.</summary>
         private static double MaxObjectsWidth(double window) =>
-            double.IsNaN(window) || window <= 0 ? DefaultObjectsWidth : Math.Max(120, window / 2);
+            double.IsNaN(window) || window <= 0 ? DefaultObjectsWidth : Math.Max(MinObjectsWidth, window / 2);
 
+        /// <summary>
+        /// Notes where the window is, to be kept once it proves to be an ordinary window's place: some platforms
+        /// report the place or size of the state they are changing to while they still report the old state
+        /// (Windows: a minimized window "at" -32000, a maximized one's corner with the ordinary size). So the place
+        /// is read when the dispatcher next comes round, and kept only if the window is an ordinary one then.
+        /// </summary>
         private void TrackNormal()
         {
-            if (!_opened || WindowState != WindowState.Normal) return;
+            if (!_opened || WindowState != WindowState.Normal || _confirming) return;
+            _confirming = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(ConfirmNormal, Avalonia.Threading.DispatcherPriority.Background);
+        }
+
+        private bool _confirming;
+
+        private void ConfirmNormal()
+        {
+            _confirming = false;
             var now = (Position, ClientSize);
+            if (!IsOrdinaryPlace(now, WindowState)) return;
             if (_normal.Count > 0 && _normal[_normal.Count - 1].Equals(now)) return;
             _normal.Add(now);
             if (_normal.Count > 8) _normal.RemoveAt(0);
         }
+
+        /// <summary>
+        /// Whether where the window is now is an ordinary window's place, to remember: the window is an ordinary
+        /// one, and it is somewhere on a screen (not where a platform parks a minimized window) with a size.
+        /// </summary>
+        internal static bool IsOrdinaryPlace((PixelPoint Position, Size Size) place, WindowState state) =>
+            state == WindowState.Normal && place.Position.X > -30000 && place.Position.Y > -30000
+            && place.Size.Width > 0 && place.Size.Height > 0;
 
         /// <summary>The state a window comes back in: for a minimized one, the state it was minimized from.</summary>
         internal static WindowState ComesBackAs(WindowState now, WindowState shown) => now == WindowState.Minimized ? shown : now;
@@ -174,7 +204,8 @@ namespace SqlSense.App.Views
             try
             {
                 var ui = _state.Ui;
-                if (WindowState == WindowState.Normal) TrackNormal();
+                // Where it is as it closes needs no waiting to be believed: the state is settled.
+                ConfirmNormal();
                 // Closed while minimized: it comes back as it was before that.
                 var state = ComesBackAs(WindowState, _shownState);
                 ui.Maximized = state == WindowState.Maximized;

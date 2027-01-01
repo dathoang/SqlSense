@@ -68,6 +68,7 @@ namespace SqlSense.App.Tests
 
             var definition = new TaskCompletionSource<string>();
             dev.DefinitionSource = (obj, database) => definition.Task;
+            window.Objects.Refresh();
             var scripting = window.ScriptObjectAsync(Procedure);
             // The production query is in front when the definition comes back.
             window.Select(prod);
@@ -98,6 +99,7 @@ namespace SqlSense.App.Tests
 
             var definition = new TaskCompletionSource<string>();
             dev.DefinitionSource = (obj, database) => definition.Task;
+            window.Objects.Refresh();
             var scripting = window.ScriptObjectAsync(Procedure, alter: false);
             window.KeyPressQwerty(Avalonia.Input.PhysicalKey.W, Avalonia.Input.RawInputModifiers.Control);
             window.KeyReleaseQwerty(Avalonia.Input.PhysicalKey.W, Avalonia.Input.RawInputModifiers.Control);
@@ -128,6 +130,7 @@ namespace SqlSense.App.Tests
             tab.Editor.Text = "SELECT 1";
             var definition = new TaskCompletionSource<string>();
             tab.DefinitionSource = (obj, database) => definition.Task;
+            window.Objects.Refresh();
             var scripting = window.ScriptObjectAsync(Procedure);
             tab.UseConnection("prod");
             definition.SetResult("CREATE PROCEDURE dbo.usp_Report AS SELECT 1");
@@ -263,6 +266,280 @@ namespace SqlSense.App.Tests
             window.Active.Editor.Text = "";
             window.CloseWithoutAsking();
             Assert.Equal(new[] { kept }, UiState.Load(files.State).RecentFiles);
+        }
+
+        // ------------------------------------------------------------------ the editor's ALTER on pick
+
+        private static async Task<string> Pick(QueryTab tab, Action meanwhile)
+        {
+            tab.Editor.Text = "ALTER PROCEDURE dbo.usp_Report";
+            tab.Editor.CaretOffset = tab.Editor.Text.Length;
+            var said = "";
+            tab.Status += text => said = text;
+            var definition = new TaskCompletionSource<string>();
+            tab.DefinitionSource = (obj, database) => definition.Task;
+            var scripting = tab.Editor.ScriptObjectAsync(new SqlSense.Core.Completion.ObjectScriptRequest(Procedure, "ALTER", 0));
+            meanwhile();
+            definition.SetResult("CREATE PROCEDURE dbo.usp_Report AS SELECT 'from dev'");
+            await scripting;
+            return said;
+        }
+
+        [AvaloniaFact]
+        public async Task A_definition_picked_in_the_editor_is_dropped_when_the_query_moved_meanwhile()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var tab = window.Active;
+
+            // Untouched: the definition takes the statement's place.
+            Assert.Contains("Scripted", await Pick(tab, () => { }));
+            Assert.Equal("ALTER PROCEDURE dbo.usp_Report AS SELECT 'from dev'", tab.Editor.Text);
+
+            // Another database of the same server.
+            var said = await Pick(tab, () => tab.UseDatabase("Other"));
+            Assert.Equal("ALTER PROCEDURE dbo.usp_Report", tab.Editor.Text);
+            Assert.Contains("connection or database changed", said);
+
+            // Another connection: what was read on the development server is not put into a production query.
+            said = await Pick(tab, () => tab.UseConnection("prod"));
+            Assert.Equal("ALTER PROCEDURE dbo.usp_Report", tab.Editor.Text);
+            Assert.Contains("connection or database changed", said);
+            Offline(tab, "prod", "prodbox");
+            window.CloseWithoutAsking();
+        }
+
+        // ------------------------------------------------------------------ the connection itself, not its name
+
+        [AvaloniaFact]
+        public void A_script_goes_to_the_connection_its_query_is_on_not_to_what_the_name_means_now()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var dev = window.Active;
+            dev.Editor.Text = "SELECT 1";
+            var connection = dev.Connection;
+
+            // "dev" is pointed at another server while the query keeps its session (as a running one does).
+            File.WriteAllText(files.Connections, Connections.Replace("Server=devbox", "Server=elsewhere"));
+            Assert.True(window.State.ReloadConnections());
+            Assert.Equal("elsewhere", window.State.Resolve("dev").Server);
+            var opened = window.OpenScript("SELECT 2", dev);
+            Assert.Same(connection, opened.Connection);
+            Assert.Equal("devbox", opened.Connection.Server);
+            Assert.Equal("dev", opened.ConnectionName);
+
+            // The name deleted: still the connection of the query, never a name with nothing behind it.
+            File.WriteAllText(files.Connections, "{ \"connections\": { \"prod\": \"Server=prodbox;Database=ProdDb;Authentication=Active Directory Interactive\" } }");
+            Assert.True(window.State.ReloadConnections());
+            opened = window.OpenScript("SELECT 3", dev);
+            Assert.Same(connection, opened.Connection);
+            window.CloseWithoutAsking();
+        }
+
+        // ------------------------------------------------------------------ the object list
+
+        private static DbObject ListFor(MainWindow window, QueryTab tab, out SqlSense.Core.Schema.DatabaseSchema schema)
+        {
+            var shop = SqlSense.Core.Tests.TestSchema.Create();
+            schema = shop;
+            tab.SchemaSource = () => shop;
+            window.Select(tab);
+            window.Objects.Refresh();
+            var index = window.Objects.Shown.ToList().FindIndex(o => o.QualifiedName == "dbo.Customers");
+            Assert.True(index >= 0);
+            window.Objects.Select(index);
+            window.Objects.UpdateMenu();
+            return window.Objects.Selected;
+        }
+
+        private static void Click(MainWindow window, string header) =>
+            window.Objects.MenuItems.Single(i => (string)i.Header == header).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        [AvaloniaFact]
+        public void What_the_object_list_does_is_for_the_query_it_was_filled_for()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var dev = window.Active;
+            dev.Editor.Text = "SELECT 1";
+            var prod = On(window, "prod", "prodbox");
+            prod.Editor.Text = "SELECT 2";
+            ListFor(window, dev, out var schema);
+
+            // Production comes to the front; the list still shows the development objects (it follows a moment later).
+            window.Select(prod);
+            Click(window, "SELECT TOP 100");
+            Assert.Equal(3, window.TabCount);
+            Offline(window.Active, "dev", "devbox");
+            // The list's database is not the one the query is in: the script says which it means.
+            Assert.Equal("USE " + schema.DatabaseName + "\nGO\nSELECT TOP (100) *\nFROM dbo.Customers;\n", window.Active.Editor.Text);
+
+            // A name is written only into the query the list is for, while that one is in front.
+            window.Select(prod);
+            window.Objects.Insert();
+            Assert.Equal("SELECT 2", prod.Editor.Text);
+            Assert.Equal("SELECT 1", dev.Editor.Text);
+            window.Select(dev);
+            dev.Editor.CaretOffset = dev.Editor.Text.Length;
+            window.Objects.Insert();
+            Assert.Equal("SELECT 1dbo.Customers", dev.Editor.Text);
+
+            // The query moved to another connection since the list was filled: its scripts have no query any more.
+            dev.UseConnection("prod");
+            Click(window, "Script as DROP");
+            Assert.Null(window.Active.Connection);
+            Assert.StartsWith("USE " + schema.DatabaseName + "\nGO\n", window.Active.Editor.Text);
+            Assert.Equal(MainWindow.NoConnectionForScript, window.StatusText);
+            var tabs = window.TabCount;
+            window.Select(dev);
+            window.Objects.Insert();
+            Assert.Equal("SELECT 1dbo.Customers", dev.Editor.Text);
+            // And a definition is not even asked for.
+            window.Objects.Select(window.Objects.Shown.ToList().FindIndex(o => o.QualifiedName == "dbo.usp_GetOrders"));
+            window.Objects.UpdateMenu();
+            var asked = false;
+            dev.DefinitionSource = (obj, database) =>
+            {
+                asked = true;
+                return Task.FromResult("CREATE PROCEDURE dbo.usp_GetOrders AS SELECT 1");
+            };
+            Click(window, "Script as ALTER");
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(asked);
+            Assert.Equal(tabs, window.TabCount);
+            Assert.Contains("was not scripted", window.StatusText);
+            window.CloseWithoutAsking();
+        }
+
+        // ------------------------------------------------------------------ results
+
+        private static void ClickInsertScript(QueryTab tab)
+        {
+            var set = new ResultSet { Columns = new[] { "Id", "Name" }, RightAlign = new[] { true, false }, Types = new[] { "int", "nvarchar" }, Total = 1 };
+            set.Rows.Add(new object[] { 1, "Ann" });
+            tab.ShowResults(true);
+            tab.Results.Script = "SELECT * FROM dbo.People";
+            tab.Results.AddResult(set);
+            Dispatcher.UIThread.RunJobs();
+            tab.Results.ViewAt(0).Grid.ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "INSERT script in a new query")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+
+        private static async Task Opened(MainWindow window, int tabs)
+        {
+            for (var i = 0; i < 200 && window.TabCount < tabs; i++)
+            {
+                await Task.Delay(25);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Assert.Equal(tabs, window.TabCount);
+        }
+
+        [AvaloniaFact]
+        public async Task An_insert_script_of_results_whose_query_is_gone_or_moved_names_its_database()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var dev = window.Active;
+            var prod = On(window, "prod", "prodbox");
+            prod.Editor.Text = "SELECT 2";
+
+            // Closed while the script is written.
+            window.Select(dev);
+            dev.RememberResultsSource();
+            ClickInsertScript(dev);
+            await window.CloseAsync(dev);
+            Assert.Equal(1, window.TabCount);
+            await Opened(window, 2);
+            Assert.Null(window.Active.Connection);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            Assert.Equal(MainWindow.NoConnectionForScript, window.StatusText);
+
+            // Results of a run on development, in a query that has since moved to production.
+            var moved = On(window, "dev", "devbox");
+            moved.Editor.Text = "SELECT * FROM dbo.People";
+            moved.UseDatabase("Sales");
+            moved.RememberResultsSource();
+            moved.UseConnection("prod");
+            ClickInsertScript(moved);
+            await Opened(window, 4);
+            Assert.NotSame(moved, window.Active);
+            Assert.Null(window.Active.Connection);
+            Assert.StartsWith("USE Sales\nGO\nINSERT INTO", window.Active.Editor.Text);
+
+            // Same connection, another database since the run: it opens there, and says which database it means.
+            var same = On(window, "dev", "devbox");
+            same.Editor.Text = "SELECT * FROM dbo.People";
+            same.RememberResultsSource();
+            same.UseDatabase("Other");
+            ClickInsertScript(same);
+            await Opened(window, 6);
+            Assert.Same(same.Connection, window.Active.Connection);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            window.CloseWithoutAsking();
+        }
+
+        // ------------------------------------------------------------------ the Connections dialog
+
+        [AvaloniaFact]
+        public async Task Closing_the_connections_dialog_attaches_only_a_connection_saved_in_it()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            window.Active.Editor.Text = "SELECT 1";
+            // A script opened without a connection, on purpose.
+            var script = window.OpenScript("DROP TABLE dbo.People", (QueryTab)null);
+            Assert.Null(script.ConnectionName);
+
+            await window.ConnectionsChangedAsync(null);
+            Assert.Null(script.ConnectionName);
+            Assert.Null(script.Connection);
+
+            await window.ConnectionsChangedAsync("prod");
+            Offline(script, "prod", "prodbox");
+            window.CloseWithoutAsking();
+        }
+
+        // ------------------------------------------------------------------ files
+
+        [AvaloniaFact]
+        public void A_file_on_a_drive_that_is_not_there_today_stays_in_the_recent_files()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var away = Path.Combine(files.Root, "not-mounted", "q.sql");
+            window.State.Ui.AddRecent(away);
+            window.OpenFile(away);
+            Assert.Equal(1, window.TabCount);
+            Assert.Contains("q.sql", window.StatusText);
+            Assert.Equal(new[] { away }, window.State.Ui.RecentFiles);
+            window.CloseWithoutAsking();
+        }
+
+        [AvaloniaFact]
+        public void A_window_always_has_a_query_and_never_opens_what_the_self_check_wrote()
+        {
+            using var files = new TempFiles();
+            var script = Path.Combine(files.Root, "q.sql");
+            var shot = Path.Combine(files.Root, "shot.png");
+            File.WriteAllText(script, "SELECT 1");
+            File.WriteAllText(shot, "png");
+            File.WriteAllText(shot + ".txt", "report");
+            Assert.Equal(new[] { script }, MainWindow.FilesToOpen(new[] { script, "--screenshot", shot, shot + ".txt", Path.Combine(files.Root, "none.sql") }));
+            Assert.Equal(new[] { shot }, MainWindow.FilesToOpen(new[] { shot }));
+            Assert.Empty(MainWindow.FilesToOpen(null));
+
+            // A file that is there but can't be read (not for root, who can read anything).
+            if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+            File.SetUnixFileMode(script, UnixFileMode.None);
+            var window = new MainWindow(files.Load(), new[] { script });
+            window.Show();
+            Assert.Equal(1, window.TabCount);
+            Assert.NotNull(window.Active);
+            Assert.Null(window.Active.FilePath);
+            Assert.Contains("q.sql", window.StatusText);
+            window.CloseWithoutAsking();
         }
     }
 }

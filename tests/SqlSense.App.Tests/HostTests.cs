@@ -318,6 +318,67 @@ namespace SqlSense.App.Tests
         }
     }
 
+    public class WindowPlaceTests
+    {
+        [Fact]
+        public void A_place_is_remembered_only_once_it_proves_to_be_an_ordinary_windows()
+        {
+            var here = (new PixelPoint(40, 50), new Size(900, 600));
+            Assert.True(MainWindow.IsOrdinaryPlace(here, WindowState.Normal));
+            // By the time it is looked at again, the window has turned out to be on its way to another state.
+            Assert.False(MainWindow.IsOrdinaryPlace(here, WindowState.Maximized));
+            Assert.False(MainWindow.IsOrdinaryPlace(here, WindowState.Minimized));
+            Assert.False(MainWindow.IsOrdinaryPlace(here, WindowState.FullScreen));
+            // Where Windows parks a minimized window, said while it still calls the window ordinary.
+            Assert.False(MainWindow.IsOrdinaryPlace((new PixelPoint(-32000, -32000), new Size(900, 600)), WindowState.Normal));
+            Assert.False(MainWindow.IsOrdinaryPlace((new PixelPoint(40, -32000), new Size(900, 600)), WindowState.Normal));
+            Assert.False(MainWindow.IsOrdinaryPlace((new PixelPoint(40, 50), new Size(0, 0)), WindowState.Normal));
+            // A screen to the left of the primary one is a place like any other.
+            Assert.True(MainWindow.IsOrdinaryPlace((new PixelPoint(-1900, -200), new Size(900, 600)), WindowState.Normal));
+        }
+
+        [AvaloniaFact]
+        public void Moving_and_resizing_an_open_window_is_remembered()
+        {
+            using var files = new TempFiles();
+            new UiState { X = 40, Y = 50, Width = 900, Height = 600 }.Save(files.State);
+            var window = new MainWindow(files.Load(), Array.Empty<string>());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.Width = 1000;
+            window.Height = 700;
+            Dispatcher.UIThread.RunJobs();
+            // Minimized after that, and closed so: the ordinary size is the one it last had, seen while it was open.
+            window.WindowState = WindowState.Minimized;
+            Dispatcher.UIThread.RunJobs();
+            window.CloseWithoutAsking();
+            var saved = UiState.Load(files.State);
+            Assert.False(saved.Maximized);
+            Assert.Equal(1000, saved.Width);
+            Assert.Equal(700, saved.Height);
+        }
+
+        [AvaloniaFact]
+        public void A_list_dragged_shut_comes_back_wide_enough_to_read()
+        {
+            using var files = new TempFiles();
+            new UiState { Width = 900, Height = 600, ObjectsShown = true, ObjectsWidth = 300 }.Save(files.State);
+            var window = new MainWindow(files.Load(), Array.Empty<string>());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.DragObjectsTo(0);
+            Dispatcher.UIThread.RunJobs();
+            window.ShowObjects(false);
+            Assert.Equal(0, window.ObjectsWidth);
+            window.ShowObjects(true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.ObjectsVisible);
+            Assert.Equal(120, window.ObjectsWidth);
+            window.CloseWithoutAsking();
+            Assert.Equal(120, UiState.Load(files.State).ObjectsWidth);
+        }
+    }
+
     public class ServerColorTests
     {
         [Fact]
