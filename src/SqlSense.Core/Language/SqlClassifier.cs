@@ -512,8 +512,10 @@ namespace SqlSense.Core.Language
         {
             if (prev >= 0 && !(c.IsWord(prev, "AS") && c.Step(prev, -1) < 0)) return false;
             var length = c.Step(open, 1);
+            if (length < 0) return true; // "AS char(" while it is typed, or a length wrapped to the next line
             if (c.Kind(length) != Tok.Number && !c.IsWord(length, "max")) return false;
             var close = c.Step(length, 1);
+            if (close < 0) return true;
             if (!c.IsChar(close, ')')) return false;
             var after = c.Step(close, 1);
             return after < 0 || c.IsChar(after, ',') || c.IsChar(after, ')') || c.IsAnyWord(after, "NOT", "NULL", "COLLATE");

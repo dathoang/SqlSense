@@ -329,6 +329,11 @@ namespace SqlSense.Core.Tests
         // … but a call that starts a line is a call when its argument, or what follows it, says so.
         [InlineData("    CHAR(13) + CHAR(10) AS crlf,", "CHAR", SqlClass.Function)]
         [InlineData("    CHAR(13) + 'x'", "CHAR", SqlClass.Function)]
+        [InlineData("    AS char(", "char", SqlClass.Identifier)] // while it is typed: not a call yet
+        [InlineData("    AS char(10", "char", SqlClass.Identifier)]
+        [InlineData("    char(", "char", SqlClass.Identifier)]
+        [InlineData("    CHAR(13", "CHAR", SqlClass.Identifier)]
+        [InlineData("SET @x = CHAR(13", "CHAR", SqlClass.Function)]
         [InlineData("    CHAR(@code)", "CHAR", SqlClass.Function)]
         [InlineData("    CHAR(65 + n)", "CHAR", SqlClass.Function)]
         [InlineData("    AS CHAR(65) + 'x'", "CHAR", SqlClass.Function)]

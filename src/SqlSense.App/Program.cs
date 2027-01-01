@@ -15,6 +15,8 @@ namespace SqlSense.App
                 return 2;
             }
             AppLog.Start();
+            // The reserved words cost some 30 ms the first time: not on the first paint.
+            System.Threading.Tasks.Task.Run(SqlSense.Core.Language.SqlVocabulary.Warm);
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
 
