@@ -38,14 +38,20 @@ namespace SqlSense.App
         public static AppBuilder BuildAvaloniaApp()
         {
             var builder = AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
-            var rendering = X11Rendering(Environment.GetEnvironmentVariable("SQLSENSE_RENDERING"));
+            // Only X11 has the choice, and only there is the settings file read this early (the self-check included:
+            // it runs with the user's settings).
+            if (!RenderingSetting.Applies) return builder;
+            var rendering = X11Rendering(RenderingSetting.Effective(
+                Environment.GetEnvironmentVariable(RenderingSetting.EnvironmentVariable),
+                RenderingSetting.InFile(SettingsFile.DefaultPath)));
             return rendering == null ? builder : builder.With(new X11PlatformOptions { RenderingMode = rendering });
         }
 
         /// <summary>
-        /// SQLSENSE_RENDERING=software|glx|egl|vulkan (Linux): how the window is drawn, instead of Avalonia's own choice
-        /// (the graphics card through OpenGL, else the processor). "software" is for a graphics driver that misbehaves;
-        /// it also keeps the OpenGL driver out of the process, which is a large part of its memory. Anything else: null.
+        /// software|glx|egl|vulkan (Linux; "rendering" in the settings, or SQLSENSE_RENDERING, which wins): how the
+        /// window is drawn, instead of Avalonia's own choice (the graphics card through OpenGL, else the processor).
+        /// "software" is for a graphics driver that misbehaves; it also keeps the OpenGL driver out of the process,
+        /// which is a large part of its memory. Anything else ("auto"): null.
         /// </summary>
         internal static X11RenderingMode[] X11Rendering(string name)
         {

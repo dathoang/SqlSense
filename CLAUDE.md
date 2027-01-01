@@ -79,7 +79,8 @@ choice, and points the selector guide ↔ guide. Published to https://dathoang.g
   `Data/ResultExport` + `ResultsView.GridView` sort (the grid's `Sorting` event is handled: its own sorting needs
   reflection) and export through `Core/Export`; `Views/ObjectBrowser` is a flat, filtered list over the cached
   `DatabaseSchema` (no tree: it must stay virtualized); connection colours are `AppState.ColorFor/SetColor` over
-  `Core/Connections/ConnectionColorRules` (file `connection-colors.txt` next to `connections.json`); `Views/SelfCheck`
+  `Core/Connections/ConnectionColorRules` (file `connection-colors.txt` next to `connections.json`); `RenderingSetting`
+  (`"app": { "rendering" }`, X11 only; `SQLSENSE_RENDERING` wins) is read by `Program` before Avalonia starts; `Views/SelfCheck`
   (`--screenshot file.png`) exercises a published build and writes a picture and a one-line report: run it after
   changing dependencies, since trimming problems only show in the AOT build. Tests: `tests/SqlSense.App.Tests`
   (Avalonia.Headless, xUnit v3).

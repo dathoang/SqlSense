@@ -47,8 +47,7 @@ namespace SqlSense.App
         public string LoadWarning { get; private set; }
 
         /// <summary>~/.config/sqlsense/settings.json: the same "sqlSense" options as the other hosts, plus "app".</summary>
-        public static string DefaultSettingsPath =>
-            Path.Combine(Path.GetDirectoryName(ConnectionStore.DefaultPath), "settings.json");
+        public static string DefaultSettingsPath => SettingsFile.DefaultPath;
 
         /// <summary>
         /// <paramref name="statePath"/> null: the user's own state file when the other two are the user's own as well,

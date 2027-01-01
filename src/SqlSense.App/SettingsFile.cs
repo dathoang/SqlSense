@@ -13,6 +13,9 @@ namespace SqlSense.App
         public SettingChange(string section, string name, int value) : this(section, name) => Value = () => JsonValue.Create(value);
         public SettingChange(string section, string name, string value) : this(section, name) => Value = () => JsonValue.Create(value);
 
+        /// <summary>Takes the value out of the file, so that the default is in effect again.</summary>
+        public static SettingChange Remove(string section, string name) => new SettingChange(section, name);
+
         private SettingChange(string section, string name)
         {
             Section = section;
@@ -22,7 +25,7 @@ namespace SqlSense.App
         public string Section { get; }
         public string Name { get; }
 
-        /// <summary>A new node each time: a node belongs to one document.</summary>
+        /// <summary>A new node each time: a node belongs to one document. Null: the value is removed.</summary>
         public Func<JsonNode> Value { get; }
     }
 
@@ -34,6 +37,13 @@ namespace SqlSense.App
     internal static class SettingsFile
     {
         public const string AppSection = "app";
+
+        /// <summary>
+        /// settings.json next to connections.json (~/.config/sqlsense, under XDG_CONFIG_HOME when that is set). Here
+        /// rather than in <see cref="AppState"/>: Program reads the file before there is one.
+        /// </summary>
+        public static string DefaultPath =>
+            Path.Combine(Path.GetDirectoryName(SqlSense.Data.Connections.ConnectionStore.DefaultPath), "settings.json");
 
         private static readonly JsonDocumentOptions Lenient = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, AllowDuplicateProperties = false };
 
@@ -104,6 +114,13 @@ namespace SqlSense.App
         {
             foreach (var change in changes)
             {
+                if (change.Value == null)
+                {
+                    // Nothing is made for the sake of taking a value out of it.
+                    var from = change.Section == AppSection ? root : EngineSection(root, false);
+                    (from[change.Section] as JsonObject)?.Remove(change.Name);
+                    continue;
+                }
                 var parent = change.Section == AppSection ? root : EngineSection(root, true);
                 if (!(parent[change.Section] is JsonObject section))
                 {
