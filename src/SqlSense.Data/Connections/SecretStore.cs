@@ -9,7 +9,12 @@ using Tmds.DBus.Protocol;
 
 namespace SqlSense.Data.Connections
 {
-    /// <summary>Where passwords are kept: the desktop's keyring, so connections.json holds none.</summary>
+    /// <summary>
+    /// Where passwords are kept: the desktop's keyring, so connections.json holds none. One implementation per system
+    /// (<see cref="SecretService"/>, <see cref="WindowsCredentials"/>, <see cref="MacKeychain"/>) and the tests' fake.
+    /// Names ignore case. A failure is a <see cref="SecretStoreException"/>; <see cref="SecretStore.Check"/> tries
+    /// all three calls.
+    /// </summary>
     internal interface ISecretStore
     {
         /// <summary>The password saved for a connection, or null when there is none.</summary>
@@ -32,8 +37,30 @@ namespace SqlSense.Data.Connections
     {
         private static readonly Regex Reference = new Regex(@"^\$\{keyring:(?<name>[^}]+)\}$", RegexOptions.CultureInvariant);
 
-        /// <summary>The platform's keyring; null where there is none yet (Windows, macOS). Tests replace it.</summary>
-        public static ISecretStore Default { get; set; } = OperatingSystem.IsLinux() ? new CachedSecrets(new SecretService()) : null;
+        /// <summary>The platform's keyring; null where there is none. Tests replace it.</summary>
+        public static ISecretStore Default { get; set; } = Cached(Platform());
+
+        /// <summary>
+        /// This system's keyring, or null where none is supported: the Secret Service on Linux, Credential Manager on
+        /// Windows, the login Keychain on macOS. Only makes the object; nothing is called until it is used.
+        /// </summary>
+        internal static ISecretStore Platform()
+        {
+            if (OperatingSystem.IsLinux()) return new SecretService();
+            if (OperatingSystem.IsWindows()) return new WindowsCredentials();
+            if (OperatingSystem.IsMacOS()) return new MacKeychain();
+            return null;
+        }
+
+        /// <summary>A keyring with what was read from it remembered for a minute; null stays null.</summary>
+        internal static ISecretStore Cached(ISecretStore store) => store == null ? null : new CachedSecrets(store);
+
+        /// <summary>
+        /// The one spelling of a connection's name that every keyring stores its entry under and the cache keys by,
+        /// so a name finds its entry whatever case it is written in and the stores cannot disagree about it.
+        /// (It is what the Secret Service entries have always been stored under: don't change it.)
+        /// </summary>
+        internal static string KeyFor(string name) => (name ?? string.Empty).ToLowerInvariant();
 
         public static string ReferenceTo(string name) => "${keyring:" + name + "}";
 
@@ -207,10 +234,10 @@ namespace SqlSense.Data.Connections
         }
 
         private static ISecretStore Require() =>
-            Default ?? throw new SecretStoreException("no keyring is supported on this system yet");
+            Default ?? throw new SecretStoreException("no keyring is supported on this system");
 
         /// <summary>
-        /// Remembers what was read for a minute, so a connection isn't a D-Bus call every time, yet a password changed
+        /// Remembers what was read for a minute, so a connection isn't a keyring call every time, yet a password changed
         /// by another program is picked up without a restart. Misses and
         /// failures are not remembered.
         /// </summary>
@@ -218,31 +245,49 @@ namespace SqlSense.Data.Connections
         {
             private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(1);
             private readonly ISecretStore _inner;
+            // Both keyed by SecretStore.KeyFor(name).
             private readonly ConcurrentDictionary<string, (string Secret, DateTime ReadUtc)> _known =
-                new ConcurrentDictionary<string, (string, DateTime)>(StringComparer.OrdinalIgnoreCase);
+                new ConcurrentDictionary<string, (string, DateTime)>(StringComparer.Ordinal);
+            private readonly ConcurrentDictionary<string, object> _reading = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
 
             public CachedSecrets(ISecretStore inner) => _inner = inner;
 
+            /// <summary>Takes no lock, so it never waits for a read that is at the keyring's prompt.</summary>
             public void Clear() => _known.Clear();
+
+            private bool TryKnown(string key, out string secret)
+            {
+                var found = _known.TryGetValue(key, out var known) && DateTime.UtcNow - known.ReadUtc < Lifetime;
+                secret = found ? known.Secret : null;
+                return found;
+            }
 
             public string Get(string name)
             {
-                if (_known.TryGetValue(name, out var known) && DateTime.UtcNow - known.ReadUtc < Lifetime) return known.Secret;
-                var secret = _inner.Get(name);
-                if (secret != null) _known[name] = (secret, DateTime.UtcNow);
-                else _known.TryRemove(name, out _);
-                return secret;
+                var key = KeyFor(name);
+                if (TryKnown(key, out var secret)) return secret;
+                // One read per name at a time: a connect asks from two threads at once (the query's connection and
+                // the schema load), and each call to the keyring can be a prompt. The second waits for the first
+                // and takes its answer. Other names are not held up. (One small object per name ever asked for.)
+                lock (_reading.GetOrAdd(key, _ => new object()))
+                {
+                    if (TryKnown(key, out secret)) return secret;
+                    secret = _inner.Get(name);
+                    if (secret != null) _known[key] = (secret, DateTime.UtcNow);
+                    else _known.TryRemove(key, out _);
+                    return secret;
+                }
             }
 
             public void Set(string name, string secret)
             {
                 _inner.Set(name, secret);
-                _known[name] = (secret, DateTime.UtcNow);
+                _known[KeyFor(name)] = (secret, DateTime.UtcNow);
             }
 
             public void Remove(string name)
             {
-                _known.TryRemove(name, out _);
+                _known.TryRemove(KeyFor(name), out _);
                 _inner.Remove(name);
             }
         }
@@ -400,7 +445,7 @@ namespace SqlSense.Data.Connections
             w.WriteString("sqlsense");
             w.WriteDictionaryEntryStart();
             w.WriteString("connection");
-            w.WriteString(name.ToLowerInvariant());
+            w.WriteString(SecretStore.KeyFor(name));
             w.WriteDictionaryEnd(attributes);
         }
 

@@ -66,8 +66,9 @@ choice, and points the selector guide ↔ guide. Published to https://dathoang.g
   the stand-ins they need in `Hosting/` (`Log`, `SchemaStatus`, `SsmsConnectionInfo`, `SqlSenseSettings`), plus
   `Connections/ConnectionStore` (`~/.config/sqlsense/connections.json`, mode 600; `${env:NAME}` is expanded per value
   after parsing), `ScriptBatches` (GO splitting) and `TextFile` (scripts keep their encoding). `Connections/SecretStore`: passwords live in the
-  desktop keyring (`SecretService`, the freedesktop Secret Service over D-Bus with Tmds.DBus.Protocol; Linux only so
-  far) and the file keeps `Password=${keyring:name}`, resolved in `SsmsConnectionInfo.FromConnectionString`. Tests
+  desktop keyring behind `ISecretStore` (`SecretService`: the freedesktop Secret Service over D-Bus with
+  Tmds.DBus.Protocol on Linux; `WindowsCredentials`: Credential Manager; `MacKeychain`: the login Keychain; the last
+  two are P/Invoke, written without a machine to run them on) and the file keeps `Password=${keyring:name}`, resolved in `SsmsConnectionInfo.FromConnectionString`. Tests
   (`tests/SqlSense.Data.Tests`) install `FakeKeyring` by module initializer: never let a test reach the real keyring.
 - `src/SqlSense.App` (net10.0, Avalonia 12, "SqlSense Studio"): the desktop query tool. Published as **Native AOT**, so
   nothing in it may need reflection: UI is built in C# (`Views/`, no XAML bindings; `App.axaml` only loads themes),
