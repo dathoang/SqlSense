@@ -562,6 +562,13 @@ namespace SqlSense.App.Editor
 
         // ------------------------------------------------------------------ folding
 
+        /// <summary>The settings changed: what is drawn from them (folds, the INSERT pair) is worked out again now.</summary>
+        internal void SettingsChanged()
+        {
+            UpdateFoldings();
+            QueuePairs();
+        }
+
         private void UpdateFoldings()
         {
             var settings = SqlSenseSettings.Current;

@@ -38,6 +38,7 @@ namespace SqlSense.App.Views
             Children.Add(Editor);
             var splitter = Ui.Splitter(false);
             splitter.IsVisible = false;
+            splitter.DragCompleted += (s, e) => RememberSplit();
             SetRow(splitter, 1);
             Children.Add(splitter);
             SetRow(_results, 2);
@@ -152,9 +153,21 @@ namespace SqlSense.App.Views
         public void ShowResults(bool show)
         {
             if (_results.IsVisible == show) return;
+            if (!show) RememberSplit();
             _results.IsVisible = show;
             Children[1].IsVisible = show;
-            RowDefinitions[2].Height = show ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            // Results take the share of the height they were last dragged to, in any query (half at first).
+            var share = _state.Ui.ResultsShare ?? 0.5;
+            RowDefinitions[0].Height = new GridLength(show ? 1 - share : 1, GridUnitType.Star);
+            RowDefinitions[2].Height = show ? new GridLength(share, GridUnitType.Star) : new GridLength(0);
+        }
+
+        /// <summary>Keeps the share of the height the results have now, for the next query and the next session.</summary>
+        internal void RememberSplit()
+        {
+            var editor = RowDefinitions[0].ActualHeight;
+            var results = RowDefinitions[2].ActualHeight;
+            if (_results.IsVisible && editor > 0 && results > 0) _state.Ui.ResultsShare = results / (editor + results);
         }
 
         public bool ResultsVisible => _results.IsVisible;

@@ -19,7 +19,7 @@ using SqlSense.Schema;
 
 namespace SqlSense.App.Views
 {
-    internal sealed class MainWindow : Window
+    internal sealed partial class MainWindow : Window
     {
         private readonly AppState _state;
         private readonly TabControl _tabs = new TabControl();
@@ -43,8 +43,7 @@ namespace SqlSense.App.Views
         {
             _state = state;
             Title = "SqlSense Studio";
-            Width = 1180;
-            Height = 760;
+            RestoreWindow(args);
             FontSize = Ui.Text;
             Ui.Paint(this, BackgroundProperty, Ui.Chrome);
 
@@ -89,9 +88,12 @@ namespace SqlSense.App.Views
             tools.Children.Add(Ui.Separator());
             tools.Children.Add(Button("New", "New query (Ctrl+N)", () => NewTab()));
             tools.Children.Add(Button("Open", "Open a script (Ctrl+O)", () => _ = OpenAsync()));
+            tools.Children.Add(RecentButton());
             tools.Children.Add(Button("Save", "Save (Ctrl+S)", () => _ = SaveAsync(false)));
             tools.Children.Add(Ui.Separator());
             tools.Children.Add(Button("Format", "Format the selection or the script (Ctrl+Shift+F)", () => Active?.Editor.Format()));
+            tools.Children.Add(Ui.Separator());
+            tools.Children.Add(Button("Settings…", "Suggestions, formatting and other options (Ctrl+,)", () => _ = ShowSettingsAsync()));
             var bar = Ui.Paint(new Border { Child = tools, BorderThickness = new Thickness(0, 0, 0, 1) }, Border.BorderBrushProperty, Ui.Line);
 
             var statusBar = new DockPanel { Margin = new Thickness(Ui.Space2, Ui.Space1), LastChildFill = true };
@@ -131,7 +133,7 @@ namespace SqlSense.App.Views
             root.Children.Add(statusFrame);
             root.Children.Add(_body);
             Content = root;
-            ShowObjects(state.ShowObjects);
+            ShowObjects(_keepState && state.Ui.ObjectsShown is bool shown ? shown : state.ShowObjects);
             // Raised on the loading thread, for any database: the list looks again at what the tab in front uses.
             SchemaService.SchemaLoaded += OnSchemaLoaded;
             Closed += (s, e) => SchemaService.SchemaLoaded -= OnSchemaLoaded;
@@ -163,6 +165,7 @@ namespace SqlSense.App.Views
                 var unsaved = _closeConfirmed ? 0 : Tabs.Count(t => t.IsModified && t.Editor.Text.Trim().Length > 0);
                 if (unsaved == 0)
                 {
+                    SaveState();
                     foreach (var tab in Tabs) tab.Dispose();
                     return;
                 }
@@ -209,10 +212,12 @@ namespace SqlSense.App.Views
 
         internal void ShowObjects(bool show)
         {
+            // Hidden and shown again, it comes back as wide as it was dragged.
+            if (!show && _objects.IsVisible && _body.ColumnDefinitions[0].ActualWidth > 0) _objectsWidth = _body.ColumnDefinitions[0].ActualWidth;
             _objects.IsVisible = show;
             _objectsToggle.IsChecked = show;
             _body.Children[1].IsVisible = show;
-            _body.ColumnDefinitions[0].Width = show ? new GridLength(260) : new GridLength(0);
+            _body.ColumnDefinitions[0].Width = show ? new GridLength(_objectsWidth) : new GridLength(0);
             if (show) _objects.Refresh();
         }
 
@@ -286,49 +291,6 @@ namespace SqlSense.App.Views
 
         // ------------------------------------------------------------------ connection colours
 
-        private Button ColorButton()
-        {
-            // The swatch shows the colour the query in front has now; the arrow says a menu opens.
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            content.Children.Add(_colorSwatch);
-            content.Children.Add(new TextBlock { Text = "Colour", VerticalAlignment = VerticalAlignment.Center });
-            content.Children.Add(new TextBlock { Text = "▾", FontSize = Ui.Caption, Opacity = Ui.Muted, VerticalAlignment = VerticalAlignment.Center });
-            var button = Button("", "Paint the queries of this server or database, so production is never mistaken for test", () => { });
-            button.Content = content;
-            var flyout = new MenuFlyout();
-            flyout.Items.Add(ColorMenu("This server", false));
-            flyout.Items.Add(ColorMenu("This database", true));
-            button.Flyout = flyout;
-            return button;
-        }
-
-        private MenuItem ColorMenu(string header, bool database)
-        {
-            var menu = new MenuItem { Header = header };
-            foreach (var pair in ColorText.Palette)
-            {
-                var argb = pair.Value;
-                var item = new MenuItem
-                {
-                    Header = pair.Key,
-                    Icon = Swatch(argb),
-                };
-                item.Click += (s, e) => SetColor(database, argb, false);
-                menu.Items.Add(item);
-            }
-            menu.Items.Add(new Separator());
-            var none = new MenuItem { Header = database ? "No colour (not even the server's)" : "No colour" };
-            none.Click += (s, e) => SetColor(database, null, !database);
-            menu.Items.Add(none);
-            if (database)
-            {
-                var same = new MenuItem { Header = "Same as the server" };
-                same.Click += (s, e) => SetColor(true, null, true);
-                menu.Items.Add(same);
-            }
-            return menu;
-        }
-
         internal void SetColor(bool database, uint? argb, bool remove)
         {
             var tab = Active;
@@ -378,13 +340,6 @@ namespace SqlSense.App.Views
                 if (text == null) block.ClearValue(TextBlock.ForegroundProperty);
                 else block.Foreground = text;
             }
-        }
-
-        private static Border Swatch(uint argb)
-        {
-            var swatch = Ui.Swatch(12);
-            swatch.Background = new SolidColorBrush(Color.FromUInt32(argb));
-            return swatch;
         }
 
         /// <summary>A toolbar button: no plate until the pointer is on it.</summary>
@@ -439,7 +394,7 @@ namespace SqlSense.App.Views
             var current = Active;
             _tabs.Items.Add(item);
             _tabs.SelectedItem = item;
-            var name = current?.ConnectionName ?? _state.DefaultConnectionName;
+            var name = current?.ConnectionName ?? (_keepState ? _state.StartConnectionName : _state.DefaultConnectionName);
             if (name != null)
             {
                 tab.UseConnection(name);
@@ -472,6 +427,7 @@ namespace SqlSense.App.Views
                 }
                 var tab = Active != null && Active.FilePath == null && Active.Editor.Text.Length == 0 ? Active : NewTab();
                 tab.Load(path);
+                RememberFile(path);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -517,6 +473,8 @@ namespace SqlSense.App.Views
             {
                 tab.Save(path);
                 _status.Text = "Saved " + path;
+                RememberFile(path);
+                AfterSave(path);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -635,6 +593,7 @@ namespace SqlSense.App.Views
             else if (ctrlShift && e.Key == Key.F) Active?.Editor.Format();
             else if (ctrl && e.Key == Key.N) NewTab();
             else if (ctrl && e.Key == Key.O) _ = OpenAsync();
+            else if (ctrl && e.Key == Key.OemComma) _ = ShowSettingsAsync();
             else if (ctrl && e.Key == Key.S) _ = SaveAsync(false);
             else if (ctrlShift && e.Key == Key.S) _ = SaveAsync(true);
             else if (ctrl && e.Key == Key.W && _tabs.SelectedItem is TabItem item) _ = CloseTabAsync(item);

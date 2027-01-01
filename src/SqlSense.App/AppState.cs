@@ -19,14 +19,21 @@ namespace SqlSense.App
     /// </summary>
     internal sealed class AppState
     {
-        private AppState(string connectionsPath, string settingsPath)
+        private AppState(string connectionsPath, string settingsPath, string statePath)
         {
             ConnectionsPath = connectionsPath;
             SettingsPath = settingsPath;
+            StatePath = statePath;
         }
 
         public string ConnectionsPath { get; }
         public string SettingsPath { get; }
+
+        /// <summary>Where <see cref="Ui"/> is kept; null when it is not kept (a test that names its own files and no state file).</summary>
+        public string StatePath { get; }
+
+        /// <summary>What the window remembers between sessions.</summary>
+        public UiState Ui { get; private set; } = new UiState();
         public ConnectionStore Connections { get; private set; }
         public CompletionHistory History { get; } = new CompletionHistory();
         public SnippetLibrary Snippets { get; private set; } = new SnippetLibrary();
@@ -41,9 +48,15 @@ namespace SqlSense.App
         public static string DefaultSettingsPath =>
             Path.Combine(Path.GetDirectoryName(ConnectionStore.DefaultPath), "settings.json");
 
-        public static AppState Load(string connectionsPath = null, string settingsPath = null)
+        /// <summary>
+        /// <paramref name="statePath"/> null: the user's own state file when the other two are the user's own as well,
+        /// otherwise none, so that a caller with its own files never reads or writes the user's.
+        /// </summary>
+        public static AppState Load(string connectionsPath = null, string settingsPath = null, string statePath = null)
         {
-            var state = new AppState(connectionsPath ?? ConnectionStore.DefaultPath, settingsPath ?? DefaultSettingsPath);
+            if (statePath == null && connectionsPath == null && settingsPath == null) statePath = UiState.DefaultPath;
+            var state = new AppState(connectionsPath ?? ConnectionStore.DefaultPath, settingsPath ?? DefaultSettingsPath, statePath);
+            state.Ui = UiState.Load(statePath);
             try
             {
                 state.Connections = ConnectionStore.Load(state.ConnectionsPath);
@@ -212,7 +225,53 @@ namespace SqlSense.App
             Colors = ConnectionColorRules.Parse(text);
         }
 
+        /// <summary>The colours file, created with its explanation when there is none, for editing by hand.</summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public string EnsureColorsFile()
+        {
+            if (!File.Exists(ColorsPath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ColorsPath));
+                File.WriteAllText(ColorsPath, ColorsHeader);
+            }
+            return ColorsPath;
+        }
+
+        /// <summary>The settings file, created empty when there is none, for editing by hand.</summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public string EnsureSettingsFile()
+        {
+            if (!File.Exists(SettingsPath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(SettingsPath)));
+                File.WriteAllText(SettingsPath, "{}" + Environment.NewLine);
+            }
+            return SettingsPath;
+        }
+
+        /// <summary>Writes <see cref="Ui"/>; a failure is logged, never raised (this runs while the window closes).</summary>
+        public void SaveUi()
+        {
+            if (StatePath == null) return;
+            try
+            {
+                Ui.Save(StatePath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Log.Info("State not saved: " + ex.Message);
+            }
+        }
+
         public IEnumerable<string> ConnectionNames => Connections.Connections.Keys;
+
+        /// <summary>The connection a first query starts on: the one last used, if it is still there, else the default.</summary>
+        public string StartConnectionName =>
+            Ui.LastConnection != null && Connections.Connections.Keys.FirstOrDefault(n => string.Equals(n, Ui.LastConnection, StringComparison.OrdinalIgnoreCase)) is string last
+                ? last
+                : DefaultConnectionName;
 
         public string DefaultConnectionName =>
             !string.IsNullOrWhiteSpace(Connections.Default) && Connections.Connections.ContainsKey(Connections.Default) ? Connections.Default
