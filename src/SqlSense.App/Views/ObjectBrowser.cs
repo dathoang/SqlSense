@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using SqlSense.Core.Completion;
 using SqlSense.Core.Schema;
+using SqlSense.Core.Scripting;
 
 namespace SqlSense.App.Views
 {
@@ -28,6 +29,7 @@ namespace SqlSense.App.Views
         private readonly TextBlock _title = new TextBlock { Margin = new Thickness(Ui.Space1, Ui.Space1, 0, 0), Opacity = Ui.Muted, FontSize = Ui.Small, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly ListBox _objects = Ui.List(new ListBox { FontSize = Ui.Text });
         private readonly ListBox _details = Ui.List(new ListBox { FontSize = Ui.Small });
+        private readonly List<KeyValuePair<MenuItem, Func<DbObject, bool>>> _actions = new List<KeyValuePair<MenuItem, Func<DbObject, bool>>>();
         private DatabaseSchema _shown;
         private string _shownFilter;
         private int _shownKind = -1;
@@ -50,45 +52,48 @@ namespace SqlSense.App.Views
             });
             _objects.SelectionChanged += (s, e) => ShowDetails();
             _objects.DoubleTapped += (s, e) => Insert();
-            _objects.KeyDown += (s, e) =>
+            // On the way down: the list takes Enter for itself (it selects the row) before a KeyDown handler sees it.
+            _objects.AddHandler(KeyDownEvent, (s, e) =>
             {
-                if (e.Key != Key.Enter) return;
-                Insert();
+                if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None && Selected != null) Insert();
+                else if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control && Selected != null) CopyName();
+                else return;
                 e.Handled = true;
-            };
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             _filter.TextChanged += (s, e) => Refresh();
             _filter.KeyDown += (s, e) =>
             {
                 if (e.Key != Key.Down || _objects.ItemCount == 0) return;
                 _objects.SelectedIndex = Math.Max(0, _objects.SelectedIndex);
-                _objects.Focus();
+                FocusList();
                 e.Handled = true;
             };
             _kind.SelectionChanged += (s, e) => Refresh();
 
+            // Every script opens as a new query; an item is enabled for the kinds it has a script for.
             var menu = new ContextMenu();
-            menu.Items.Add(Item("Insert name", Insert));
-            menu.Items.Add(Item("Copy name", () =>
-            {
-                if (Selected != null) _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(NameOf(Selected));
-            }));
+            Add(menu, "Insert name", o => true, o => Insert());
+            Add(menu, "Copy name", o => true, o => CopyName()).InputGesture = new KeyGesture(Key.C, KeyModifiers.Control);
             menu.Items.Add(new Separator());
-            var select = Item("SELECT TOP 100 in a new query", () =>
+            Script(menu, "SELECT TOP 100", o => o.Kind == DbObjectKind.Table || o.Kind == DbObjectKind.View,
+                o => "SELECT TOP (100) *\nFROM " + NameOf(o) + ";\n");
+            Script(menu, "INSERT template", o => o.Kind == DbObjectKind.Table, ObjectScripts.Insert);
+            Script(menu, "UPDATE template", o => o.Kind == DbObjectKind.Table, ObjectScripts.Update);
+            Script(menu, "DELETE template", o => o.Kind == DbObjectKind.Table, ObjectScripts.Delete);
+            menu.Items.Add(new Separator());
+            Script(menu, "EXECUTE template", o => o.Kind == DbObjectKind.Procedure, o => ObjectScripts.Execute(o, _shown));
+            Script(menu, "SELECT from function", o => o.Kind == DbObjectKind.TableFunction || o.Kind == DbObjectKind.ScalarFunction,
+                o => ObjectScripts.SelectFunction(o, _shown));
+            menu.Items.Add(new Separator());
+            // A table is written from the metadata; a module's own text is read from the server.
+            Add(menu, "Script as CREATE", o => o.Kind == DbObjectKind.Table || IsModule(o), o =>
             {
-                if (Selected != null) OpenScript?.Invoke("SELECT TOP (100) *\nFROM " + NameOf(Selected) + ";\n");
+                if (o.Kind != DbObjectKind.Table) ScriptObjectAsCreate?.Invoke(o);
+                else if (ObjectScripts.CreateTable(o, _shown) is string text) OpenScript?.Invoke(text);
             });
-            var script = Item("Script as ALTER in a new query", () =>
-            {
-                if (Selected != null) ScriptObject?.Invoke(Selected);
-            });
-            menu.Items.Add(select);
-            menu.Items.Add(script);
-            menu.Opening += (s, e) =>
-            {
-                var obj = Selected;
-                select.IsEnabled = obj != null && (obj.Kind == DbObjectKind.Table || obj.Kind == DbObjectKind.View);
-                script.IsEnabled = obj != null && IsModule(obj);
-            };
+            Add(menu, "Script as ALTER", IsModule, o => ScriptObject?.Invoke(o));
+            Script(menu, "Script as DROP", o => true, ObjectScripts.Drop);
+            menu.Opening += (s, e) => UpdateMenu();
             _objects.ContextMenu = menu;
 
             var top = new StackPanel { Spacing = Ui.Space1, Margin = new Thickness(Ui.Space2) };
@@ -117,6 +122,9 @@ namespace SqlSense.App.Views
         /// <summary>A module whose definition is wanted as an ALTER script in a new query.</summary>
         public event Action<DbObject> ScriptObject;
 
+        /// <summary>A module whose definition is wanted as it is, as a CREATE script in a new query.</summary>
+        public event Action<DbObject> ScriptObjectAsCreate;
+
         /// <summary>The database whose objects are listed; null when none.</summary>
         public string Database => _shown != null && !_shown.ServerOnly ? _shown.DatabaseName : null;
 
@@ -133,10 +141,65 @@ namespace SqlSense.App.Views
             }
         }
         internal void Select(int index) => _objects.SelectedIndex = index;
+
+        /// <summary>Keys go to the row picked: the list itself doesn't take the focus, its rows do.</summary>
+        internal void FocusList()
+        {
+            if (_objects.SelectedIndex >= 0)
+            {
+                // The row exists once it is scrolled to and laid out.
+                _objects.ScrollIntoView(_objects.SelectedIndex);
+                _objects.UpdateLayout();
+            }
+            var row = _objects.SelectedIndex >= 0 ? _objects.ContainerFromIndex(_objects.SelectedIndex) : null;
+            if (row == null || !row.Focus()) _objects.Focus();
+        }
         internal void Insert()
         {
             if (Selected != null) InsertName?.Invoke(NameOf(Selected));
         }
+
+        /// <summary>Puts text on the clipboard; replaced in tests, which have none.</summary>
+        internal Action<string> CopyText { get; set; }
+
+        /// <summary>The context menu's actions, in order (separators left out).</summary>
+        internal IReadOnlyList<MenuItem> MenuItems => _actions.Select(a => a.Key).ToList();
+
+        /// <summary>Enables the menu's items for the object picked, as opening the menu does.</summary>
+        internal void UpdateMenu()
+        {
+            var obj = Selected;
+            foreach (var action in _actions) action.Key.IsEnabled = obj != null && action.Value(obj);
+        }
+
+        internal void CopyName()
+        {
+            if (Selected == null) return;
+            var name = NameOf(Selected);
+            if (CopyText != null) CopyText(name);
+            else _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(name);
+        }
+
+        private MenuItem Add(ContextMenu menu, string header, Func<DbObject, bool> applies, Action<DbObject> run)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (s, e) =>
+            {
+                var obj = Selected;
+                if (obj != null && applies(obj)) run(obj);
+            };
+            menu.Items.Add(item);
+            _actions.Add(new KeyValuePair<MenuItem, Func<DbObject, bool>>(item, applies));
+            return item;
+        }
+
+        /// <summary>An item that opens what <paramref name="script"/> writes for the object as a new query.</summary>
+        private void Script(ContextMenu menu, string header, Func<DbObject, bool> applies, Func<DbObject, string> script) =>
+            Add(menu, header, applies, obj =>
+            {
+                var text = script(obj);
+                if (text != null) OpenScript?.Invoke(text);
+            });
 
         public static string NameOf(DbObject obj) => CompletionEngine.Quote(obj.Schema) + "." + CompletionEngine.Quote(obj.Name);
 
@@ -219,13 +282,6 @@ namespace SqlSense.App.Views
                 case DbObjectKind.TableType: return "table type";
                 default: return obj.Kind.ToString().ToLowerInvariant();
             }
-        }
-
-        private static MenuItem Item(string header, Action action)
-        {
-            var item = new MenuItem { Header = header };
-            item.Click += (s, e) => action();
-            return item;
         }
     }
 }
