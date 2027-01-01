@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using SqlSense.Data.Connections;
 using Xunit;
 
@@ -39,6 +41,77 @@ namespace SqlSense.Data.Tests
             store.Remove("seam");   // nothing there: not an error
         }
 
+        /// <summary>A keyring that counts its reads and holds each read of "slow" until the gate opens.</summary>
+        private sealed class GatedKeyring : ISecretStore
+        {
+            public readonly ManualResetEventSlim Gate = new ManualResetEventSlim(false);
+            public readonly SemaphoreSlim Entered = new SemaphoreSlim(0);
+            public int Reads;
+
+            public string Get(string name)
+            {
+                Interlocked.Increment(ref Reads);
+                if (!name.Equals("slow", StringComparison.OrdinalIgnoreCase)) return "other";
+                Entered.Release();
+                Gate.Wait();
+                return "secret";
+            }
+
+            public void Set(string name, string secret) { }
+            public void Remove(string name) { }
+        }
+
+        [Fact]
+        public void Readers_of_one_name_at_once_ask_the_keyring_once()
+        {
+            var keyring = new GatedKeyring();
+            var cached = SecretStore.Cached(keyring);
+            var previous = SecretStore.Default;
+            SecretStore.Default = cached;
+            try
+            {
+                var answers = new string[6];
+                var threads = new List<Thread>();
+                for (var i = 0; i < answers.Length; i++)
+                {
+                    var n = i;
+                    threads.Add(new Thread(() => answers[n] = cached.Get(n % 2 == 0 ? "slow" : "SLOW")));
+                }
+                threads[0].Start();
+                keyring.Entered.Wait();   // the first reader is inside the keyring, at its "prompt"
+                for (var i = 1; i < threads.Count; i++) threads[i].Start();
+                // Every other reader has come to rest: waiting for the first one, or (the bug) inside the keyring too.
+                foreach (var thread in threads)
+                    SpinWait.SpinUntil(() => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0);
+
+                // Meanwhile another name is not held up, and neither is forgetting what was read.
+                Assert.Equal("other", cached.Get("fast"));
+                SecretStore.Invalidate();
+
+                keyring.Gate.Set();
+                foreach (var thread in threads) thread.Join();
+                Assert.All(answers, a => Assert.Equal("secret", a));
+                Assert.Equal(2, keyring.Reads);   // one for "slow", one for "fast" (read again below: forgotten)
+                Assert.Equal("secret", cached.Get("Slow"));
+                Assert.Equal("other", cached.Get("fast"));
+                Assert.Equal(3, keyring.Reads);
+            }
+            finally
+            {
+                keyring.Gate.Set();
+                SecretStore.Default = previous;
+            }
+        }
+
+        [Fact]
+        public void Every_keyring_and_the_cache_spell_a_name_the_same_way()
+        {
+            Assert.Equal("my server (uat)", SecretStore.KeyFor("My Server (UAT)"));
+            Assert.Equal("", SecretStore.KeyFor(null));
+            Assert.Equal("SqlSense:" + SecretStore.KeyFor("Prod É"), WindowsCredentials.TargetFor("Prod É"));
+            Assert.Equal(SecretStore.KeyFor("Prod É"), MacKeychainItem.AccountFor("Prod É"));
+        }
+
         // ------------------------------------------------------------------ Windows
 
         [Fact]
@@ -48,6 +121,7 @@ namespace SqlSense.Data.Tests
             Assert.Equal("SqlSense:my server (uat)", WindowsCredentials.TargetFor("My Server (UAT)"));
             Assert.Equal(WindowsCredentials.TargetFor("PROD"), WindowsCredentials.TargetFor("Prod"));
             Assert.Equal("SqlSense:", WindowsCredentials.TargetFor(null));
+            Assert.Equal(3u, WindowsCredentials.CRED_PERSIST_ENTERPRISE);   // roams with the profile, as the connections file does
         }
 
         [Theory]

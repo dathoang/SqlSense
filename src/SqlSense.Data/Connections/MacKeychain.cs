@@ -29,7 +29,7 @@ namespace SqlSense.Data.Connections
         /// The item's account. Keychain attributes compare case-sensitively while connection names don't, so the
         /// account is the name in lower case, as the other keyrings' entries are.
         /// </summary>
-        internal static string AccountFor(string name) => (name ?? string.Empty).ToLowerInvariant();
+        internal static string AccountFor(string name) => SecretStore.KeyFor(name);
 
         internal static string LabelFor(string name) => "SqlSense: " + name;
 
@@ -188,6 +188,10 @@ namespace SqlSense.Data.Connections
                 CFDictionarySetValue(query, Symbols.ReturnData, Symbols.True);
                 CFDictionarySetValue(query, Symbols.MatchLimit, Symbols.MatchLimitOne);
                 IntPtr data = IntPtr.Zero;
+                // An item's access list names the program that made it by its code signature. An unsigned (or ad-hoc
+                // signed) build is a different program after every update, so the first read after one asks
+                // "sqlsense-studio wants to use your confidential information…" again. Expected until releases are
+                // signed with a stable identity; nothing here can avoid it.
                 var status = SecItemCopyMatching(query, &data);
                 if (status == errSecItemNotFound) return null;
                 if (status != errSecSuccess) throw Failed(status);

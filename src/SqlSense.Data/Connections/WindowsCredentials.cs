@@ -8,7 +8,7 @@ namespace SqlSense.Data.Connections
 {
     /// <summary>
     /// Windows Credential Manager (advapi32's Cred* functions): one generic credential per connection, target
-    /// "SqlSense:name", kept for this user on this machine (it does not roam). They show in Control Panel ›
+    /// "SqlSense:name", kept for this user (it roams with a roaming profile). They show in Control Panel ›
     /// Credential Manager › Windows Credentials › Generic Credentials.
     /// Calls are short, show no prompt and may run on any thread.
     /// </summary>
@@ -16,7 +16,12 @@ namespace SqlSense.Data.Connections
     {
         // wincred.h
         internal const uint CRED_TYPE_GENERIC = 1;
-        internal const uint CRED_PERSIST_LOCAL_MACHINE = 2;
+        /// <summary>
+        /// CRED_PERSIST_ENTERPRISE: the credential roams with a roaming profile, as connections.json (under the
+        /// roaming application data) does. With CRED_PERSIST_LOCAL_MACHINE (2) a second PC would get the file's
+        /// "${keyring:name}" and no password for it. Without a roaming profile the two behave the same.
+        /// </summary>
+        internal const uint CRED_PERSIST_ENTERPRISE = 3;
         /// <summary>CRED_MAX_CREDENTIAL_BLOB_SIZE (5 * 512 bytes): CredWriteW refuses a larger blob.</summary>
         internal const int MaxBlobBytes = 5 * 512;
 
@@ -84,7 +89,7 @@ namespace SqlSense.Data.Connections
         /// The credential's target name. Lower case, as the other keyrings' entries are, so a connection is found
         /// whatever the case its name is written in.
         /// </summary>
-        internal static string TargetFor(string name) => "SqlSense:" + (name ?? string.Empty).ToLowerInvariant();
+        internal static string TargetFor(string name) => "SqlSense:" + SecretStore.KeyFor(name);
 
         /// <summary>The password as the blob holds it: UTF-16LE without a terminator, what Windows' own tools write.</summary>
         internal static byte[] EncodeBlob(string secret) => Encoding.Unicode.GetBytes(secret ?? string.Empty);
@@ -135,6 +140,9 @@ namespace SqlSense.Data.Connections
                 }
                 finally
                 {
+                    // The block is ours until it is freed: the password does not stay behind in freed memory.
+                    if (credential->CredentialBlob != null && credential->CredentialBlobSize != 0)
+                        new Span<byte>(credential->CredentialBlob, checked((int)credential->CredentialBlobSize)).Clear();
                     CredFree(credential);
                 }
             }
@@ -161,7 +169,7 @@ namespace SqlSense.Data.Connections
                         TargetName = target,
                         CredentialBlobSize = (uint)blob.Length,
                         CredentialBlob = bytes,
-                        Persist = CRED_PERSIST_LOCAL_MACHINE,
+                        Persist = CRED_PERSIST_ENTERPRISE,
                     };
                     if (!CredWriteW(&credential, 0)) throw Failed(Marshal.GetLastPInvokeError());
                 }
