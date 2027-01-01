@@ -79,7 +79,7 @@ namespace SqlSense.App.Tests
             Assert.Same(set.Rows, ResultExport.Sort(set.Rows, new SortKey[0]));
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task A_filter_composes_with_the_order()
         {
             var set = People();
@@ -132,7 +132,7 @@ namespace SqlSense.App.Tests
             window.Close();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task The_filter_box_opens_with_ctrl_f_and_esc_takes_it_away()
         {
             var (results, window) = Shown(People());
@@ -165,7 +165,7 @@ namespace SqlSense.App.Tests
             window.Close();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task A_large_result_filters_off_the_ui_thread_and_the_latest_filter_wins()
         {
             var set = new ResultSet { Columns = Enumerable.Range(0, 20).Select(i => "C" + i).ToArray(), RightAlign = new bool[20], Types = new string[20] };
@@ -323,7 +323,7 @@ namespace SqlSense.App.Tests
             window.Close();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task All_results_save_into_one_workbook_with_the_rows_shown()
         {
             var one = People();

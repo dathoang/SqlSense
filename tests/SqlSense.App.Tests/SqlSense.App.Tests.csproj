@@ -17,5 +17,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SqlSense.App\SqlSense.App.csproj" />
     <Compile Include="..\SqlSense.Core.Tests\TestSchema.cs" Link="TestSchema.cs" />
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

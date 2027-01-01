@@ -54,7 +54,7 @@ namespace SqlSense.App.Tests
 
         private static readonly DbObject Procedure = new DbObject("dbo", "usp_Report", DbObjectKind.Procedure);
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task A_definition_that_arrives_late_opens_on_the_connection_it_was_asked_from()
         {
             using var files = new TempFiles();
@@ -86,7 +86,7 @@ namespace SqlSense.App.Tests
             window.CloseWithoutAsking();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task A_script_whose_query_was_closed_meanwhile_opens_without_a_connection_and_says_so()
         {
             using var files = new TempFiles();
@@ -121,7 +121,7 @@ namespace SqlSense.App.Tests
             window.CloseWithoutAsking();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task A_script_whose_query_moved_to_another_connection_meanwhile_opens_without_one()
         {
             using var files = new TempFiles();
@@ -173,7 +173,7 @@ namespace SqlSense.App.Tests
         /// is picked: both are right. The other two fix the order: "early" within the click, "late" once production
         /// is in front.
         /// </summary>
-        [AvaloniaTheory]
+        [AvaloniaTheory(Timeout = TestLimits.Async)]
         [InlineData("pool")]
         [InlineData("early")]
         [InlineData("late")]
@@ -308,7 +308,7 @@ namespace SqlSense.App.Tests
             return said;
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task A_definition_picked_in_the_editor_is_dropped_when_the_query_moved_meanwhile()
         {
             using var files = new TempFiles();
@@ -472,7 +472,7 @@ namespace SqlSense.App.Tests
             };
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task An_insert_script_of_results_whose_query_is_gone_or_moved_names_its_database()
         {
             using var files = new TempFiles();
@@ -574,7 +574,7 @@ namespace SqlSense.App.Tests
 
         // ------------------------------------------------------------------ the Connections dialog
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task Closing_the_connections_dialog_attaches_only_a_connection_saved_in_it()
         {
             using var files = new TempFiles();

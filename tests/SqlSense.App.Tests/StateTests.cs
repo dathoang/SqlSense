@@ -451,7 +451,7 @@ namespace SqlSense.App.Tests
             Dispatcher.UIThread.RunJobs();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task The_window_comes_back_as_it_was_closed()
         {
             using var files = new TempFiles();
@@ -677,7 +677,7 @@ namespace SqlSense.App.Tests
             window.CloseWithoutAsking();
         }
 
-        [AvaloniaFact]
+        [AvaloniaFact(Timeout = TestLimits.Async)]
         public async Task The_apps_own_files_are_text_not_scripts()
         {
             using var files = new TempFiles();
