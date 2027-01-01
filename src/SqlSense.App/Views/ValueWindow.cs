@@ -15,8 +15,11 @@ namespace SqlSense.App.Views
     /// </summary>
     internal sealed class ValueWindow : Window
     {
-        /// <summary>More than this is not put in the text box (it lays out every character); Copy still takes all.</summary>
-        internal const int MaxShown = 1_000_000;
+        /// <summary>
+        /// More than this is not put in the text box: it lays out every character, wrapped, on the UI thread. The
+        /// window says so, and Copy still takes all.
+        /// </summary>
+        internal const int MaxShown = 200_000;
 
         private readonly string _full;
         private readonly TextBox _text;
@@ -48,7 +51,7 @@ namespace SqlSense.App.Views
             var note = new TextBlock
             {
                 Text = isNull ? "NULL"
-                    : _full.Length > MaxShown ? $"{_full.Length:N0} characters; the first {MaxShown:N0} are shown, Copy takes all"
+                    : _full.Length > MaxShown ? $"The first {MaxShown:N0} of {_full.Length:N0} characters are shown; Copy takes all"
                     : $"{_full.Length:N0} character{(_full.Length == 1 ? "" : "s")}",
                 FontSize = Ui.Small,
                 Opacity = Ui.Muted,

@@ -26,24 +26,57 @@ namespace SqlSense.App.Data
         public static ResultTable ToTable(ResultSet set, IReadOnlyList<object[]> rows) =>
             new ResultTable(set.Columns.Select((name, i) => new ResultColumn(name, set.Types != null && i < set.Types.Length ? set.Types[i] : null)).ToList(), rows);
 
-        public static void SaveXlsx(string path, ResultSet set, IReadOnlyList<object[]> rows)
+        public static void SaveXlsx(string path, ResultSet set, IReadOnlyList<object[]> rows) =>
+            WriteFile(path, file => XlsxWriter.Write(file, ToTable(set, rows)));
+
+        /// <summary>The rows of a result that a sheet takes: Excel's limit, less the header row.</summary>
+        public static int SheetRows(int rows) => Math.Min(rows, XlsxWriter.MaxRows - 1);
+
+        /// <summary>
+        /// Writes a file so that it is either whole or not there: into a temporary file next to it, which takes the
+        /// file's place only once everything is written. An export that fails leaves what was at
+        /// <paramref name="path"/> as it was.
+        /// </summary>
+        public static void WriteFile(string path, Action<Stream> write)
         {
-            using (var file = File.Create(path))
-                XlsxWriter.Write(file, ToTable(set, rows));
+            var full = Path.GetFullPath(path);
+            var temp = Path.Combine(Path.GetDirectoryName(full) ?? "", "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                    write(file);
+                File.Move(temp, full, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    // The failure that brought us here is the one to report.
+                }
+                throw;
+            }
         }
 
         /// <summary>Every result of a run in one workbook: a sheet each, "Result 1", "Result 2" …, in that order.</summary>
         public static void SaveXlsx(string path, IReadOnlyList<(ResultSet Set, IReadOnlyList<object[]> Rows)> results)
         {
+            if (results == null || results.Count == 0) throw new ArgumentException("There are no results to save.", nameof(results));
             var tables = results.Select(r => ToTable(r.Set, r.Rows)).ToList();
             var names = Enumerable.Range(1, tables.Count).Select(n => "Result " + n.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
-            using (var file = File.Create(path))
-                XlsxWriter.Write(file, tables, names);
+            WriteFile(path, file => XlsxWriter.Write(file, tables, names));
         }
 
         /// <summary>UTF-8 with a byte order mark, which is what spreadsheets need to read the accents right.</summary>
         public static void SaveCsv(string path, ResultSet set, IReadOnlyList<object[]> rows) =>
-            File.WriteAllText(path, Csv(set, rows), new UTF8Encoding(true));
+            WriteFile(path, file =>
+            {
+                using (var writer = new StreamWriter(file, new UTF8Encoding(true)))
+                    writer.Write(Csv(set, rows));
+            });
 
         public static string Csv(ResultSet set, IEnumerable<object[]> rows)
         {

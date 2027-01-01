@@ -388,29 +388,160 @@ namespace SqlSense.App.Tests
         }
 
         [AvaloniaFact]
-        public void Several_selected_rows_are_counted_in_the_status()
+        public void Several_selected_rows_are_counted_for_the_result_in_front()
         {
-            var (results, window) = Shown(People());
-            var said = new List<string>();
-            results.Status += said.Add;
-            var view = results.ViewAt(0);
+            var (results, window) = Shown(People(), People());
+            var status = new List<string>();
+            var summary = new List<string>();
+            results.Status += status.Add;
+            results.SelectionSummaryChanged += summary.Add;
+            var first = results.ViewAt(0);
+            var second = results.ViewAt(1);
 
-            view.Grid.SelectedItem = view.Rows[0];
+            first.Grid.SelectedItem = first.Rows[0];
             Dispatcher.UIThread.RunJobs();
-            Assert.Empty(said);
+            Assert.Empty(summary);
+            Assert.Equal("", results.SelectionSummary);
+            first.Grid.SelectAll();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("5 rows selected", results.SelectionSummary);
+            Assert.Equal(new[] { "5 rows selected" }, summary);
+
+            // The summary is about the result in front: another one has its own selection.
+            results.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("", results.SelectionSummary);
+            second.Grid.SelectedItems.Add(second.Rows[0]);
+            second.Grid.SelectedItems.Add(second.Rows[1]);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("2 rows selected", results.SelectionSummary);
+            results.SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("5 rows selected", results.SelectionSummary);
+            results.ShowMessages();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("", results.SelectionSummary);
+            results.SelectedIndex = 0;
+
+            // Back to one row: the summary goes, once, and the status line was never written to.
+            first.Grid.SelectedItems.Clear();
+            first.Grid.SelectedItem = first.Rows[1];
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("", summary.Last());
+            var count = summary.Count;
+            first.Grid.SelectedItem = first.Rows[2];
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(count, summary.Count);
+            Assert.Empty(status);
+
+            // A new run has no selection.
+            first.Grid.SelectAll();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("5 rows selected", results.SelectionSummary);
+            results.Clear();
+            Assert.Equal("", results.SelectionSummary);
+            window.Close();
+        }
+
+        [AvaloniaFact]
+        public void The_status_bar_shows_the_selection_apart_from_messages()
+        {
+            var missing = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-no-such-file.json");
+            var window = new MainWindow(AppState.Load(missing, missing), Array.Empty<string>());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var tab = window.GetVisualDescendants().OfType<QueryTab>().First();
+            tab.ShowResults(true);
+            tab.Results.AddResult(People());
+            Dispatcher.UIThread.RunJobs();
+            var view = tab.Results.ViewAt(0);
+            const string message = "Copied an INSERT script of 5 rows.";
+            string[] Bar() => window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)
+                .Where(t => t == message || (t ?? "").EndsWith("rows selected", StringComparison.Ordinal)).OrderBy(t => t, StringComparer.Ordinal).ToArray();
+
             view.Grid.SelectAll();
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal("5 rows selected", said.Last());
-            // Back to one row: the count is taken away, once.
+            Assert.Equal(new[] { "5 rows selected" }, Bar());
+            // A message about something else sits next to the count, and stays when the count goes.
+            var copy = view.Grid.ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "Copy as INSERT script");
+            copy.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new[] { "5 rows selected", message }, Bar());
             view.Grid.SelectedItems.Clear();
-            view.Grid.SelectedItem = view.Rows[1];
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal("", said.Last());
-            var count = said.Count;
-            view.Grid.SelectedItem = view.Rows[2];
-            Dispatcher.UIThread.RunJobs();
-            Assert.Equal(count, said.Count);
-            window.Close();
+            Assert.Equal(new[] { message }, Bar());
+            window.CloseWithoutAsking();
+        }
+
+        [Fact]
+        public void A_failed_export_leaves_the_file_that_was_there()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var path = Path.Combine(dir, "Results.xlsx");
+                File.WriteAllText(path, "before");
+
+                // Fails half way: the old file is whole and nothing else is left behind.
+                Assert.Throws<InvalidOperationException>(() => ResultExport.WriteFile(path, file =>
+                {
+                    file.Write(new byte[] { 1, 2, 3 }, 0, 3);
+                    throw new InvalidOperationException("disk trouble");
+                }));
+                Assert.Equal("before", File.ReadAllText(path));
+                Assert.Equal(new[] { path }, Directory.GetFileSystemEntries(dir));
+
+                // No results (a new run cleared them): refused before the file is touched.
+                Assert.Throws<ArgumentException>(() => ResultExport.SaveXlsx(path, new List<(ResultSet, IReadOnlyList<object[]>)>()));
+                Assert.Equal("before", File.ReadAllText(path));
+                Assert.Equal(new[] { path }, Directory.GetFileSystemEntries(dir));
+
+                // Success replaces it, and a new file is made the same way.
+                var set = People();
+                ResultExport.SaveCsv(path, set, set.Rows);
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF, (byte)'I', (byte)'d' }, File.ReadAllBytes(path).Take(5));
+                ResultExport.SaveXlsx(path, new List<(ResultSet, IReadOnlyList<object[]>)> { (set, set.Rows) });
+                using (var zip = System.IO.Compression.ZipFile.OpenRead(path)) Assert.NotNull(zip.GetEntry("xl/worksheets/sheet1.xml"));
+                var other = Path.Combine(dir, "New.xlsx");
+                ResultExport.SaveXlsx(other, set, set.Rows);
+                Assert.Equal(new[] { other, path }, Directory.GetFileSystemEntries(dir).OrderBy(x => x, StringComparer.Ordinal));
+
+                // A folder that isn't there: an error, and still nothing left behind.
+                Assert.ThrowsAny<IOException>(() => ResultExport.SaveCsv(Path.Combine(dir, "none", "a.csv"), set, set.Rows));
+                Assert.Equal(2, Directory.GetFileSystemEntries(dir).Length);
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void A_save_reports_the_rows_written()
+        {
+            Assert.Equal("Saved 1 row to /tmp/a.xlsx", ResultsView.SavedText("/tmp/a.xlsx", new[] { 1 }, xlsx: true));
+            Assert.Equal("Saved 1,048,575 rows to /tmp/a.xlsx", ResultsView.SavedText("/tmp/a.xlsx", new[] { 1048575 }, xlsx: true));
+            // A sheet holds 1,048,576 rows, the header among them: more is cut, and said.
+            Assert.Equal(1048575, ResultExport.SheetRows(2000000));
+            Assert.Equal("Saved the first 1,048,575 of 1,048,576 rows to /tmp/a.xlsx (a sheet holds no more)", ResultsView.SavedText("/tmp/a.xlsx", new[] { 1048576 }, xlsx: true));
+            Assert.Equal("Saved 2,000,000 rows to /tmp/a.csv", ResultsView.SavedText("/tmp/a.csv", new[] { 2000000 }, xlsx: false));
+            Assert.Equal("Saved 2 results (6 rows) to /tmp/a.xlsx", ResultsView.SavedText("/tmp/a.xlsx", new[] { 5, 1 }, xlsx: true));
+            Assert.Equal(
+                "Saved 3 results (1,048,581 rows) to /tmp/a.xlsx; Result 2 cut to the first 1,048,575 of 2,000,000 rows (a sheet holds no more)",
+                ResultsView.SavedText("/tmp/a.xlsx", new[] { 5, 2000000, 1 }, xlsx: true));
+        }
+
+        [AvaloniaFact]
+        public void A_very_long_value_is_shown_in_part_and_copied_whole()
+        {
+            var text = new string('z', ValueWindow.MaxShown + 50);
+            // Not shown: laying that much text out is the slow part, and not what is checked here.
+            var window = new ValueWindow("Doc", null, text);
+            Assert.Equal(200_000, ValueWindow.MaxShown);
+            Assert.Equal(ValueWindow.MaxShown, window.ShownText.Length);
+            Assert.Equal(text, window.FullText);
+            Assert.Contains(Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(window).OfType<TextBlock>(), t => t.Text == "The first 200,000 of 200,050 characters are shown; Copy takes all");
         }
     }
 }

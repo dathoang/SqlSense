@@ -50,6 +50,8 @@ namespace SqlSense.App.Views
             _messages.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
             _messagesTab = Ui.Tab("Messages", Ui.Paint(new Border { Child = _messages }, Border.BackgroundProperty, Ui.Surface));
             Items.Add(_messagesTab);
+            // Another result in front: the selection summary is about that one.
+            SelectionChanged += (s, e) => Summarize();
         }
 
         public int ResultSets => _sets;
@@ -59,7 +61,7 @@ namespace SqlSense.App.Views
         {
             while (Items.Count > 1) Items.RemoveAt(0);
             _views.Clear();
-            _summaryShown = false;
+            Summarize();
             _sets = 0;
             _text.Clear();
             _messagesCut = false;
@@ -106,7 +108,6 @@ namespace SqlSense.App.Views
         public event Action<string> OpenScript;
 
         private readonly List<GridView> _views = new List<GridView>();
-        private bool _summaryShown;
 
         public void AddResult(ResultSet set)
         {
@@ -116,6 +117,7 @@ namespace SqlSense.App.Views
             _views.Add(view);
             Items.Insert(Items.Count - 1, tab);
             if (_sets == 1) SelectedItem = tab;
+            Summarize();
         }
 
         public void ShowMessages() => SelectedItem = _messagesTab;
@@ -123,25 +125,42 @@ namespace SqlSense.App.Views
         /// <summary>The grid of the result set at <paramref name="index"/>, for tests and the self-check.</summary>
         internal GridView ViewAt(int index) => index >= 0 && index < _views.Count ? _views[index] : null;
 
-        private void Say(string text)
+        private void Say(string text) => Status?.Invoke(text);
+
+        /// <summary>
+        /// "N rows selected" while the grid in front has several rows selected, else empty. It has a place of its
+        /// own (not <see cref="Status"/>), so it never replaces or wipes a message about something else.
+        /// </summary>
+        public string SelectionSummary { get; private set; } = "";
+
+        /// <summary><see cref="SelectionSummary"/> is another text now.</summary>
+        public event Action<string> SelectionSummaryChanged;
+
+        /// <summary>Brings the summary up to date: after a selection changed, another result came in front, or a run began.</summary>
+        private void Summarize()
         {
-            _summaryShown = false;
-            Status?.Invoke(text);
+            var front = _views.FirstOrDefault(v => ReferenceEquals(v.Tab, SelectedItem));
+            var selected = front?.Grid.SelectedItems?.Count ?? 0;
+            var text = selected > 1 ? $"{selected:N0} rows selected" : "";
+            if (text == SelectionSummary) return;
+            SelectionSummary = text;
+            SelectionSummaryChanged?.Invoke(text);
         }
 
-        /// <summary>The line about the selection: shown while several rows are selected, taken back after.</summary>
-        private void Summarize(int selected)
+        /// <summary>What a save tells the user: the rows written, and any result that Excel's sheet limit cut short.</summary>
+        internal static string SavedText(string path, IReadOnlyList<int> rows, bool xlsx)
         {
-            if (selected > 1)
-            {
-                Status?.Invoke($"{selected:N0} rows selected");
-                _summaryShown = true;
-            }
-            else if (_summaryShown)
-            {
-                _summaryShown = false;
-                Status?.Invoke("");
-            }
+            int Written(int count) => xlsx ? ResultExport.SheetRows(count) : count;
+            string Count(long count) => $"{count:N0} row{(count == 1 ? "" : "s")}";
+            const string why = " (a sheet holds no more)";
+            if (rows.Count == 1)
+                return Written(rows[0]) == rows[0]
+                    ? $"Saved {Count(rows[0])} to {path}"
+                    : $"Saved the first {Written(rows[0]):N0} of {Count(rows[0])} to {path}{why}";
+            var text = new StringBuilder($"Saved {rows.Count:N0} results ({Count(rows.Sum(r => (long)Written(r)))}) to {path}");
+            for (var i = 0; i < rows.Count; i++)
+                if (Written(rows[i]) != rows[i]) text.Append($"; Result {i + 1} cut to the first {Written(rows[i]):N0} of {Count(rows[i])}{why}");
+            return text.ToString();
         }
 
         /// <summary>Asks where to save; null when the user backs out.</summary>
@@ -181,12 +200,14 @@ namespace SqlSense.App.Views
         /// <summary>Every result of the run in one workbook, a sheet each, with the rows each grid shows.</summary>
         private Task SaveAllAsync() => SaveAsync(async () =>
         {
+            // What is on screen when the command is given: the window stays usable while the file is chosen, and a
+            // new run in that time must not change (or empty) what is saved.
+            var results = AllShown();
+            if (results.Count == 0) return null;
             var path = await PickFileAsync(this, "Save all results as Excel", "Results", "xlsx", "Excel workbook");
             if (path == null) return null;
-            var results = AllShown();
             await Task.Run(() => ResultExport.SaveXlsx(path, results));
-            var rows = results.Sum(r => (long)r.Rows.Count);
-            return $"Saved {results.Count:N0} results ({rows:N0} row{(rows == 1 ? "" : "s")}) to {path}";
+            return SavedText(path, results.Select(r => r.Rows.Count).ToList(), xlsx: true);
         });
 
         /// <summary>Each result with its rows as shown now (filtered, in the order on screen).</summary>
@@ -344,7 +365,7 @@ namespace SqlSense.App.Views
                         e.Handled = true;
                     }
                 };
-                grid.SelectionChanged += (s, e) => _owner.Summarize(grid.SelectedItems?.Count ?? 0);
+                grid.SelectionChanged += (s, e) => _owner.Summarize();
 
                 var menu = new ContextMenu();
                 menu.Items.Add(Item("Copy", () => Copy(false)));
@@ -636,15 +657,16 @@ namespace SqlSense.App.Views
 
             private Task SaveAsync(bool xlsx) => _owner.SaveAsync(async () =>
             {
+                // The rows as they are when the command is given, not when the file has been chosen.
+                var rows = Chosen();
                 var path = await PickFileAsync(Grid, xlsx ? "Save as Excel" : "Save as CSV", "Result " + (_index + 1), xlsx ? "xlsx" : "csv", xlsx ? "Excel workbook" : "CSV");
                 if (path == null) return null;
-                var rows = Chosen();
                 await Task.Run(() =>
                 {
                     if (xlsx) ResultExport.SaveXlsx(path, _set, rows);
                     else ResultExport.SaveCsv(path, _set, rows);
                 });
-                return $"Saved {rows.Count:N0} row{(rows.Count == 1 ? "" : "s")} to {path}";
+                return SavedText(path, new[] { rows.Count }, xlsx);
             });
 
             private async Task SetClipboardAsync(string text)
