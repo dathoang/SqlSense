@@ -8,6 +8,8 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using SqlSense.Diagnostics;
+using SqlSense.Schema;
+using SqlSense.Settings;
 
 namespace SqlSense.App.Views
 {
@@ -17,44 +19,70 @@ namespace SqlSense.App.Views
     {
         private const double DefaultWidth = 1180, DefaultHeight = 760, DefaultObjectsWidth = 260;
 
-        /// <summary>False for the self-check, which must look the same on every run and leave no trace.</summary>
-        private bool _keepState = true;
         private double _objectsWidth = DefaultObjectsWidth;
-        private PixelPoint? _normalPosition;
-        private Size? _normalSize;
+        private string _closedConnection;
         private ColorMenu _colorMenu;
+
+        /// <summary>The last few places and sizes the window had while it was an ordinary window, the latest last.</summary>
+        private readonly List<(PixelPoint Position, Size Size)> _normal = new List<(PixelPoint, Size)>();
+
+        internal int TabCount => _tabs.Items.Count;
+        internal double ObjectsWidth => _body.ColumnDefinitions[0].Width.Value;
 
         // ------------------------------------------------------------------ window state
 
         /// <summary>Opens where and as large as last time, as far as today's screens allow.</summary>
-        private void RestoreWindow(string[] args)
+        private void RestoreWindow()
         {
-            _keepState = Array.IndexOf(args ?? Array.Empty<string>(), "--screenshot") < 0;
             Width = DefaultWidth;
             Height = DefaultHeight;
-            // While the window is neither maximized nor minimized: that is the size and place to come back to.
-            PositionChanged += (s, e) =>
-            {
-                if (WindowState == WindowState.Normal) _normalPosition = e.Point;
-            };
+            PositionChanged += (s, e) => TrackNormal();
             Resized += (s, e) =>
             {
-                if (WindowState == WindowState.Normal) _normalSize = e.ClientSize;
+                TrackNormal();
+                // The list never takes more than its share of a window made narrower.
+                var column = _body.ColumnDefinitions[0];
+                if (ObjectsVisible && column.ActualWidth > MaxObjectsWidth(e.ClientSize.Width)) column.Width = new GridLength(MaxObjectsWidth(e.ClientSize.Width));
             };
-            if (!_keepState) return;
 
             var ui = _state.Ui;
             if (ui.ObjectsWidth is double objects) _objectsWidth = objects;
-            if (ui.Width == null || ui.Height == null) return;
-            var place = UiState.Place(ui.X, ui.Y, ui.Width.Value, ui.Height.Value, ScreenAreas());
-            Width = place.Width;
-            Height = place.Height;
-            if (place.X is int x && place.Y is int y)
+            if (ui.Width is double width && ui.Height is double height)
             {
-                WindowStartupLocation = WindowStartupLocation.Manual;
-                Position = new PixelPoint(x, y);
+                var place = UiState.Place(ui.X, ui.Y, width, height, ScreenAreas());
+                Width = place.Width;
+                Height = place.Height;
+                if (place.X is int x && place.Y is int y)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    Position = new PixelPoint(x, y);
+                }
             }
             if (ui.Maximized) WindowState = WindowState.Maximized;
+        }
+
+        /// <summary>At most half the window, and never narrower than it can be read.</summary>
+        private static double MaxObjectsWidth(double window) =>
+            double.IsNaN(window) || window <= 0 ? DefaultObjectsWidth : Math.Max(120, window / 2);
+
+        private void TrackNormal()
+        {
+            if (WindowState != WindowState.Normal) return;
+            var now = (Position, ClientSize);
+            if (_normal.Count > 0 && _normal[_normal.Count - 1].Equals(now)) return;
+            _normal.Add(now);
+            if (_normal.Count > 8) _normal.RemoveAt(0);
+        }
+
+        /// <summary>
+        /// Where the window was as an ordinary window. While it is maximized, a size equal to the one it has now is
+        /// not that: some platforms report the new size before they report the new state.
+        /// </summary>
+        internal static (PixelPoint Position, Size Size)? NormalBounds(IReadOnlyList<(PixelPoint Position, Size Size)> seen, bool normal, Size now)
+        {
+            for (var i = seen.Count - 1; i >= 0; i--)
+                if (normal || seen[i].Size != now) return seen[i];
+            return null;
         }
 
         /// <summary>The working areas of the screens, the primary one first; empty when the platform doesn't say.</summary>
@@ -81,30 +109,20 @@ namespace SqlSense.App.Views
         /// <summary>Writes what the window remembers; called once it is certain to close.</summary>
         private void SaveState()
         {
-            if (!_keepState) return;
+            if (_state.StatePath == null) return;
             try
             {
                 var ui = _state.Ui;
+                var normal = WindowState == WindowState.Normal;
+                if (normal) TrackNormal();
                 ui.Maximized = WindowState == WindowState.Maximized;
-                if (WindowState == WindowState.Normal)
+                // Maximized for the whole session: the size remembered at start is still the one to come back to.
+                if (NormalBounds(_normal, normal, ClientSize) is (PixelPoint position, Size size))
                 {
-                    ui.X = Position.X;
-                    ui.Y = Position.Y;
-                    ui.Width = ClientSize.Width;
-                    ui.Height = ClientSize.Height;
-                }
-                else if (_normalSize is Size size && size != ClientSize)
-                {
-                    // Maximized or minimized: the size to restore to is the last one it had as an ordinary window.
-                    // (A size equal to the present one was reported while maximizing, before the state changed:
-                    // what was remembered at start is better than that.)
+                    ui.X = position.X;
+                    ui.Y = position.Y;
                     ui.Width = size.Width;
                     ui.Height = size.Height;
-                    if (_normalPosition is PixelPoint point)
-                    {
-                        ui.X = point.X;
-                        ui.Y = point.Y;
-                    }
                 }
                 ui.ObjectsShown = ObjectsVisible;
                 ui.ObjectsWidth = ObjectsVisible && _body.ColumnDefinitions[0].ActualWidth > 0 ? _body.ColumnDefinitions[0].ActualWidth : _objectsWidth;
@@ -129,10 +147,10 @@ namespace SqlSense.App.Views
             button.Padding = new Thickness(Ui.Space1, 0);
             button.Margin = new Thickness(-Ui.Space1, 0, 0, 0);
             var flyout = new MenuFlyout();
-            flyout.Opening += (s, e) =>
+            void Fill(List<string> files)
             {
                 flyout.Items.Clear();
-                foreach (var path in RecentFiles())
+                foreach (var path in files)
                 {
                     // Text blocks, not a string: a menu reads "_" in a string as an access key.
                     var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Ui.Space3 };
@@ -143,13 +161,48 @@ namespace SqlSense.App.Views
                     flyout.Items.Add(item);
                 }
                 if (flyout.Items.Count == 0) flyout.Items.Add(new MenuItem { Header = "No recent files", IsEnabled = false });
+            }
+            flyout.Opening += async (s, e) =>
+            {
+                // At once with what was found last time (a file on a mount that doesn't answer must not hold the
+                // menu up); again when the files have been looked for.
+                Fill(_recentFound ?? _state.Ui.RecentFiles.ToList());
+                try
+                {
+                    var found = await RecentFilesAsync();
+                    if (flyout.IsOpen) Fill(found);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Recent files", ex);
+                }
             };
             button.Flyout = flyout;
+            // Looked for once now, so the first opening already shows only what exists.
+            Opened += async (s, e) =>
+            {
+                try
+                {
+                    await RecentFilesAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Recent files", ex);
+                }
+            };
             return button;
         }
 
-        /// <summary>Recently opened or saved files that exist now, the latest first.</summary>
-        internal List<string> RecentFiles() => _state.Ui.RecentFiles.Where(File.Exists).ToList();
+        private List<string> _recentFound;
+
+        /// <summary>Recently opened or saved files that exist now, the latest first; looked for off the UI thread.</summary>
+        internal async Task<List<string>> RecentFilesAsync()
+        {
+            var all = _state.Ui.RecentFiles.ToList();
+            var found = await Task.Run(() => all.Where(File.Exists).ToList());
+            _recentFound = found;
+            return found;
+        }
 
         private static string ShortDirectory(string path)
         {
@@ -162,7 +215,9 @@ namespace SqlSense.App.Views
 
         private void RememberFile(string path)
         {
-            if (!IsAppFile(path)) _state.Ui.AddRecent(path);
+            if (_state.IsAppFile(path)) return;
+            _state.Ui.AddRecent(path);
+            _recentFound = null;
         }
 
         // ------------------------------------------------------------------ settings
@@ -171,11 +226,13 @@ namespace SqlSense.App.Views
         {
             try
             {
+                var systemObjects = SqlSenseSettings.Current.IncludeSystemObjects;
                 var dialog = new SettingsDialog(_state);
                 await dialog.ShowDialog(this);
                 if (dialog.Saved)
                 {
-                    ApplySettings();
+                    AppFileWritten(_state.SettingsPath);
+                    ApplySettings(systemObjects);
                     _status.Text = "Settings saved.";
                 }
                 if (dialog.OpenFileRequested) OpenSettingsFile();
@@ -186,10 +243,17 @@ namespace SqlSense.App.Views
             }
         }
 
-        /// <summary>Open editors follow the settings now, not at their next change.</summary>
-        internal void ApplySettings()
+        /// <summary>
+        /// Open editors follow the settings now, not at their next change. <paramref name="systemObjectsBefore"/>:
+        /// "include system objects" as it was; it is read when metadata loads, so a change loads it again (in the
+        /// background, as every load).
+        /// </summary>
+        internal void ApplySettings(bool systemObjectsBefore)
         {
             foreach (var tab in Tabs) tab.Editor.SettingsChanged();
+            if (systemObjectsBefore == SqlSenseSettings.Current.IncludeSystemObjects) return;
+            SchemaService.RefreshAll();
+            foreach (var tab in Tabs) SchemaService.Refresh(tab.Connection, tab.Database);
         }
 
         internal void OpenSettingsFile() => OpenAppFile(_state.EnsureSettingsFile);
@@ -208,25 +272,31 @@ namespace SqlSense.App.Views
             }
         }
 
-        private static bool SamePath(string a, string b)
+        /// <summary>
+        /// The app itself wrote one of its files (a colour picked, settings saved): a tab that has it open and
+        /// unchanged shows the new text. A tab with changes of its own keeps them, and asks before it saves over
+        /// the file (<see cref="QueryTab.ChangedOnDisk"/>).
+        /// </summary>
+        internal void AppFileWritten(string path)
         {
-            try
+            foreach (var tab in Tabs)
             {
-                return a != null && b != null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.Ordinal);
-            }
-            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException)
-            {
-                return false;
+                if (!AppState.SamePath(tab.FilePath, path) || tab.IsModified || !tab.ChangedOnDisk) continue;
+                try
+                {
+                    tab.Load(tab.FilePath);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Log.Info("Not reloaded: " + ex.Message);
+                }
             }
         }
-
-        /// <summary>One of the app's own files, open as text in a tab.</summary>
-        private bool IsAppFile(string path) => SamePath(path, _state.SettingsPath) || SamePath(path, _state.ColorsPath);
 
         /// <summary>A saved tab that was one of the app's own files takes effect at once.</summary>
         private void AfterSave(string path)
         {
-            if (SamePath(path, _state.ColorsPath))
+            if (AppState.SamePath(path, _state.ColorsPath))
             {
                 _state.ReloadColors();
                 foreach (var tab in Tabs) tab.RaiseChanged();
@@ -234,7 +304,7 @@ namespace SqlSense.App.Views
                 var errors = _state.Colors.Errors;
                 _status.Text = errors.Count == 0 ? "Saved; colours reloaded." : "Saved, but " + errors[0] + (errors.Count > 1 ? $" (and {errors.Count - 1} more)" : "") + ".";
             }
-            else if (SamePath(path, _state.SettingsPath))
+            else if (AppState.SamePath(path, _state.SettingsPath))
             {
                 try
                 {
@@ -246,8 +316,9 @@ namespace SqlSense.App.Views
                     _status.Text = "Saved, but not applied: " + ex.Message;
                     return;
                 }
+                var systemObjects = SqlSenseSettings.Current.IncludeSystemObjects;
                 _state.ReloadSettings();
-                ApplySettings();
+                ApplySettings(systemObjects);
                 _status.Text = "Saved; settings applied.";
             }
         }
@@ -292,17 +363,36 @@ namespace SqlSense.App.Views
         {
             try
             {
-                var target = ColorTarget(database);
-                if (target == null) return;
-                var tab = Active;
-                var dialog = new ColorDialog(target, _state.ColorFor(tab.Connection.Server, database ? tab.Database : null));
+                if (ColorTarget(database) == null) return;
+                // What the colour is for is settled now, whatever is in front when the dialog closes.
+                var server = Active.Connection.Server;
+                var name = database ? Active.Database : null;
+                var dialog = new ColorDialog(database ? server + "/" + name : server, _state.ColorFor(server, name));
                 await dialog.ShowDialog(this);
-                if (dialog.Result is uint argb && ReferenceEquals(Active, tab)) SetColor(database, argb, false);
+                if (dialog.Result is uint argb) WriteColor(server, name, argb, false);
             }
             catch (Exception ex)
             {
                 Log.Error("Custom colour", ex);
             }
+        }
+
+        /// <summary>Writes the rule for a server (<paramref name="database"/> null) or a database, and repaints.</summary>
+        private void WriteColor(string server, string database, uint? argb, bool remove)
+        {
+            try
+            {
+                if (remove && database == null) _state.ClearServerColor(server);
+                else _state.SetColor(server, database, argb, remove);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _status.Text = "Can't save " + _state.ColorsPath + ": " + ex.Message;
+                return;
+            }
+            AppFileWritten(_state.ColorsPath);
+            foreach (var tab in Tabs) tab.RaiseChanged();
+            SyncToolbar();
         }
     }
 }

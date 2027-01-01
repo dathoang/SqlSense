@@ -35,7 +35,7 @@ namespace SqlSense.App
     {
         public const string AppSection = "app";
 
-        private static readonly JsonDocumentOptions Lenient = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+        private static readonly JsonDocumentOptions Lenient = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, AllowDuplicateProperties = false };
 
         private static readonly JsonSerializerOptions Indented = new JsonSerializerOptions
         {
@@ -61,8 +61,9 @@ namespace SqlSense.App
                 return JsonNode.Parse(json, null, Lenient) as JsonObject
                        ?? throw new InvalidDataException(path + ": expected a JSON object.");
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException || ex is ArgumentException)
             {
+                // Also a name written twice in one object, which is refused rather than read as either of the two.
                 throw new InvalidDataException(path + ": " + ex.Message, ex);
             }
         }
@@ -121,12 +122,43 @@ namespace SqlSense.App
         {
             var root = Read(path, out _);
             Apply(root, changes);
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
             // A settings file that is a link (kept with other dotfiles) stays one: its target is what is replaced.
             if (File.Exists(path)) path = File.ResolveLinkTarget(path, true)?.FullName ?? path;
+            AtomicFile.Write(path, root.ToJsonString(Indented) + Environment.NewLine);
+        }
+    }
+
+    /// <summary>A file written in one step: a temporary file next to it, moved into its place.</summary>
+    internal static class AtomicFile
+    {
+        /// <summary>
+        /// The file that is replaced keeps its permissions (a settings file made private stays private), and a failure
+        /// leaves the old file as it was and no temporary file behind.
+        /// </summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public static void Write(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
             var temp = path + ".tmp";
-            File.WriteAllText(temp, root.ToJsonString(Indented) + Environment.NewLine);
-            File.Move(temp, path, overwrite: true);
+            try
+            {
+                File.WriteAllText(temp, text);
+                if (!OperatingSystem.IsWindows() && File.Exists(path)) File.SetUnixFileMode(temp, File.GetUnixFileMode(path));
+                File.Move(temp, path, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch (Exception cleanup) when (cleanup is IOException || cleanup is UnauthorizedAccessException)
+                {
+                    // The failure that matters is the one already on its way to the caller.
+                }
+                throw;
+            }
         }
     }
 }

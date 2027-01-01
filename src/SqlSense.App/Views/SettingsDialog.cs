@@ -51,19 +51,22 @@ namespace SqlSense.App.Views
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Ui.Dialog(this);
 
-            // The file as it is now, not as it was when the app started; a file that can't be read is left alone.
+            // The file as it is now, not as it was when the app started, and only to show it: nothing is in effect
+            // until Save. A file that can't be read is left alone.
             string problem = null;
             var hasComments = false;
+            var settings = SqlSenseSettings.Current;
+            var maxRows = state.MaxRows;
             try
             {
-                SettingsFile.Read(state.SettingsPath, out hasComments);
-                state.ReloadSettings();
+                var file = SettingsFile.Read(state.SettingsPath, out hasComments);
+                settings = SqlSenseSettings.FromJson(SettingsFile.EngineSection(file, false));
+                maxRows = AppState.MaxRowsIn(file[SettingsFile.AppSection] as System.Text.Json.Nodes.JsonObject);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
             {
                 problem = ex.Message;
             }
-            var settings = SqlSenseSettings.Current;
             var format = settings.Format;
 
             var left = Column();
@@ -79,7 +82,7 @@ namespace SqlSense.App.Views
             left.Children.Add(Check("general", "refreshAfterDdl", "Refresh after a script changes objects", settings.RefreshAfterDdl));
             left.Children.Add(Number("general", "schemaCacheMinutes", "Keep metadata for (minutes)", settings.SchemaCacheMinutes, 1, 100_000));
             left.Children.Add(Caption("Results"));
-            left.Children.Add(Number(SettingsFile.AppSection, "maxRows", "Rows kept per result", state.MaxRows, 1, int.MaxValue));
+            left.Children.Add(Number(SettingsFile.AppSection, "maxRows", "Rows kept per result", maxRows, 1, int.MaxValue));
 
             var right = Column();
             right.Children.Add(Caption("Formatting"));

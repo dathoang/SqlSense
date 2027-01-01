@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -275,6 +276,59 @@ namespace SqlSense.App.Tests
         }
 
         [Fact]
+        public void Saving_keeps_the_files_permissions_and_leaves_no_temporary_file()
+        {
+            using var files = new TempFiles();
+            File.WriteAllText(files.Settings, "{ }");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(files.Settings, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                SettingsFile.Save(files.Settings, new[] { new SettingChange("general", "folding", false) });
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(files.Settings));
+            }
+
+            // A file that can't be replaced (a directory is in its place): the failure is reported, nothing is left.
+            var blocked = Path.Combine(files.Root, "blocked.json");
+            Directory.CreateDirectory(blocked);
+            Assert.ThrowsAny<Exception>(() => AtomicFile.Write(blocked, "{ }"));
+            Assert.False(File.Exists(blocked + ".tmp"));
+            var state = new UiState();
+            Assert.ThrowsAny<Exception>(() => state.Save(blocked));
+            Assert.False(File.Exists(blocked + ".tmp"));
+        }
+
+        [Fact]
+        public void No_colour_for_a_server_holds_against_a_wildcard_rule()
+        {
+            using var files = new TempFiles();
+            var state = files.Load();
+            state.SetColor("prod-1", null, 0xFFE81123);
+            state.ClearServerColor("prod-1");
+            Assert.Null(state.ColorFor("prod-1", "Sales"));
+            // Its own rule was all there was: it is simply gone.
+            Assert.Empty(state.Colors.Rules);
+
+            File.WriteAllText(state.ColorsPath, "prod-* = Red\nprod-1 = Green\n");
+            state.ReloadColors();
+            state.ClearServerColor("prod-1");
+            Assert.Null(state.ColorFor("prod-1", "Sales"));
+            Assert.Equal(ColorMenu.None, ColorMenu.InEffect(state.Colors, "prod-1", null, false));
+            Assert.Equal(0xFFE81123, state.ColorFor("prod-2", "Sales"));
+            // Written where it takes effect: before the rule it is the exception to, which stays.
+            Assert.Equal("prod-1 = none\nprod-* = Red\n", File.ReadAllText(state.ColorsPath));
+
+            // The same for a colour picked for a server, or a database, that a wildcard rule comes before.
+            state.SetColor("prod-2", null, 0xFF107C10);
+            Assert.Equal(0xFF107C10, state.ColorFor("prod-2", "Sales"));
+            File.WriteAllText(state.ColorsPath, "# mine\r\nprod-2/* = Red\r\n");
+            state.ReloadColors();
+            state.SetColor("prod-2", "Sales", 0xFF107C10);
+            Assert.Equal(0xFF107C10, state.ColorFor("prod-2", "Sales"));
+            Assert.Equal(0xFFE81123, state.ColorFor("prod-2", "Other"));
+            Assert.Equal("# mine\r\nprod-2/Sales = DarkGreen\r\nprod-2/* = Red\r\n", File.ReadAllText(state.ColorsPath));
+        }
+
+        [Fact]
         public void A_file_that_cannot_be_read_is_not_written_over()
         {
             using var files = new TempFiles();
@@ -293,6 +347,23 @@ namespace SqlSense.App.Tests
 
     public class SettingsDialogTests
     {
+        [AvaloniaFact]
+        public void Opening_the_dialog_changes_nothing()
+        {
+            using var files = new TempFiles();
+            var state = files.Load();
+            File.WriteAllText(files.Settings, "{ \"sqlSense\": { \"general\": { \"folding\": false } }, \"app\": { \"maxRows\": 12 } }");
+            var dialog = new SettingsDialog(state);
+            dialog.Show();
+            // It shows the file as it is now; what is in use is still what was loaded.
+            Assert.False(((CheckBox)dialog.ControlOf("general.folding")).IsChecked);
+            Assert.Equal("12", ((TextBox)dialog.ControlOf("app.maxRows")).Text);
+            Assert.True(SqlSenseSettings.Current.Folding);
+            Assert.Equal(AppState.DefaultMaxRows, state.MaxRows);
+            dialog.Close();
+            Assert.True(SqlSenseSettings.Current.Folding);
+        }
+
         [AvaloniaFact]
         public void The_dialog_saves_what_was_changed_and_says_when_comments_go()
         {
@@ -372,7 +443,7 @@ namespace SqlSense.App.Tests
         }
 
         [AvaloniaFact]
-        public void The_window_comes_back_as_it_was_closed()
+        public async Task The_window_comes_back_as_it_was_closed()
         {
             using var files = new TempFiles();
             var script = Path.Combine(files.Root, "my_query.sql");
@@ -381,7 +452,7 @@ namespace SqlSense.App.Tests
             var window = new MainWindow(files.Load(), new[] { script });
             window.Show();
             Assert.True(window.ObjectsVisible);
-            Assert.Equal(new[] { script }, window.RecentFiles());
+            Assert.Equal(new[] { script }, await window.RecentFilesAsync());
             window.ShowObjects(false);
             window.Width = 900;
             window.Height = 600;
@@ -399,47 +470,264 @@ namespace SqlSense.App.Tests
             Assert.False(again.ObjectsVisible);
             Assert.Equal(900, again.Width);
             Assert.Equal(600, again.Height);
-            Assert.Equal(new[] { script }, again.RecentFiles());
+            Assert.Equal(new[] { script }, await again.RecentFilesAsync());
             // A file that is gone is not offered.
             File.Delete(script);
-            Assert.Empty(again.RecentFiles());
+            Assert.Empty(await again.RecentFilesAsync());
             again.ShowObjects(true);
             again.CloseWithoutAsking();
             Assert.True(UiState.Load(files.State).ObjectsShown);
         }
 
         [AvaloniaFact]
-        public void Without_state_the_objects_setting_decides_and_the_self_check_keeps_nothing()
+        public void What_a_settings_file_says_wins_over_what_was_remembered()
         {
             using var files = new TempFiles();
-            File.WriteAllText(files.Settings, "{ \"app\": { \"objects\": false } }");
-            var window = new MainWindow(files.Load(), Array.Empty<string>());
-            window.Show();
-            Assert.False(window.ObjectsVisible);
-            window.CloseWithoutAsking();
-            Assert.True(File.Exists(files.State));
+            // Nothing said, nothing remembered: shown.
+            Assert.True(files.Load().ShowObjects);
+            new UiState { ObjectsShown = false }.Save(files.State);
+            Assert.False(files.Load().ShowObjects);
 
-            // Named files without a state file (as the other tests do): nothing is remembered anywhere.
-            var state = AppState.Load(files.Connections, files.Settings);
-            Assert.Null(state.StatePath);
-            File.Delete(files.State);
-            var other = new MainWindow(state, Array.Empty<string>());
-            other.Show();
-            other.CloseWithoutAsking();
-            Assert.False(File.Exists(files.State));
+            // The file says: that decides, every time.
+            File.WriteAllText(files.Settings, "{ \"app\": { \"objects\": true, \"maxRows\": 7 } }");
+            var state = files.Load();
+            Assert.True(state.ShowObjects);
+            Assert.Equal(7, state.MaxRows);
+            var window = new MainWindow(state, Array.Empty<string>());
+            window.Show();
+            Assert.True(window.ObjectsVisible);
+            window.CloseWithoutAsking();
+
+            // Taken out of the file again: the defaults are back, and so is what was remembered.
+            File.WriteAllText(files.Settings, "{ }");
+            new UiState { ObjectsShown = false }.Save(files.State);
+            state.ReloadSettings();
+            Assert.Null(state.ObjectsSetting);
+            Assert.Equal(AppState.DefaultMaxRows, state.MaxRows);
+            Assert.False(files.Load().ShowObjects);
         }
 
         [AvaloniaFact]
-        public void The_last_connection_is_the_one_a_session_starts_on()
+        public void The_self_check_neither_reads_nor_writes_the_state()
         {
             using var files = new TempFiles();
-            File.WriteAllText(files.Connections, "{ \"default\": \"dev\", \"connections\": { \"dev\": \"Server=devbox;Integrated Security=true\", \"test\": \"Server=testbox;Integrated Security=true\" } }");
+            new UiState { ObjectsShown = false, Width = 700, Height = 500, ResultsShare = 0.8, LastConnection = "test" }.Save(files.State);
+            var before = File.ReadAllText(files.State);
+
+            // What "--screenshot" gets from the app: the files named, and no state file with them.
+            var state = AppState.Load(files.Connections, files.Settings);
+            Assert.Null(state.StatePath);
+            Assert.Null(state.Ui.ResultsShare);
+            var window = new MainWindow(state, new[] { "--screenshot-not-run" });
+            window.Show();
+            Assert.True(window.ObjectsVisible);
+            Assert.Equal(1180, window.Width);
+            window.ShowObjects(false);
+            window.CloseWithoutAsking();
+            Assert.Equal(before, File.ReadAllText(files.State));
+        }
+
+        [AvaloniaFact]
+        public void A_session_starts_on_the_default_connection_or_else_the_last_one()
+        {
+            using var files = new TempFiles();
+            const string two = "\"connections\": { \"dev\": \"Server=devbox;Integrated Security=true\", \"test\": \"Server=testbox;Integrated Security=true\" } }";
+            File.WriteAllText(files.Connections, "{ " + two);
             var state = files.Load();
             Assert.Equal("dev", state.StartConnectionName);
             state.Ui.LastConnection = "TEST";
             Assert.Equal("test", state.StartConnectionName);
             state.Ui.LastConnection = "gone";
             Assert.Equal("dev", state.StartConnectionName);
+
+            // A default named in the file is a choice, and wins over what was merely used last.
+            File.WriteAllText(files.Connections, "{ \"default\": \"dev\", " + two);
+            state = files.Load();
+            state.Ui.LastConnection = "test";
+            Assert.Equal("dev", state.StartConnectionName);
+        }
+
+        [AvaloniaFact]
+        public void A_file_named_two_ways_is_one_tab()
+        {
+            using var files = new TempFiles();
+            var script = Path.Combine(files.Root, "q.sql");
+            File.WriteAllText(script, "SELECT 1");
+            var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), script);
+            Assert.NotEqual(script, relative);
+            var state = files.Load();
+            var window = new MainWindow(state, new[] { relative, script, Path.Combine(files.Root, ".", "q.sql") });
+            window.Show();
+            Assert.Equal(1, window.TabCount);
+            Assert.Equal(script, window.Active.FilePath);
+            Assert.Equal(new[] { script }, state.Ui.RecentFiles);
+            window.CloseWithoutAsking();
+        }
+
+        [AvaloniaFact]
+        public void A_window_remembered_maximized_opens_maximized_and_keeps_its_ordinary_size()
+        {
+            using var files = new TempFiles();
+            // Maximized is all that is known (an older or a hand-made file).
+            Directory.CreateDirectory(Path.GetDirectoryName(files.State));
+            File.WriteAllText(files.State, "{ \"window\": { \"maximized\": true } }");
+            var window = new MainWindow(files.Load(), Array.Empty<string>());
+            Assert.Equal(WindowState.Maximized, window.WindowState);
+            window.CloseWithoutAsking();
+
+            // The size a platform reports while maximizing, before it reports the state, is not the ordinary size.
+            var small = (new Avalonia.PixelPoint(40, 50), new Avalonia.Size(900, 600));
+            var full = (new Avalonia.PixelPoint(0, 0), new Avalonia.Size(1920, 1040));
+            Assert.Equal(small, MainWindow.NormalBounds(new[] { small, full }, false, full.Item2));
+            Assert.Equal(small, MainWindow.NormalBounds(new[] { small }, false, full.Item2));
+            Assert.Null(MainWindow.NormalBounds(new[] { full }, false, full.Item2));
+            Assert.Equal(full, MainWindow.NormalBounds(new[] { small, full }, true, full.Item2));
+        }
+
+        [AvaloniaFact]
+        public void The_object_list_never_takes_more_than_half_the_window()
+        {
+            using var files = new TempFiles();
+            new UiState { Width = 900, Height = 600, ObjectsShown = true, ObjectsWidth = 1200 }.Save(files.State);
+            var window = new MainWindow(files.Load(), Array.Empty<string>());
+            window.Show();
+            Assert.Equal(450, window.ObjectsWidth);
+            window.CloseWithoutAsking();
+        }
+
+        [Fact]
+        public void Two_windows_keep_each_others_recent_files()
+        {
+            using var files = new TempFiles();
+            var first = files.Load();
+            var second = files.Load();
+            first.Ui.AddRecent("/scripts/a.sql");
+            first.Ui.AddRecent("/scripts/shared.sql");
+            second.Ui.AddRecent("/scripts/shared.sql");
+            second.Ui.AddRecent("/scripts/b.sql");
+            first.SaveUi();
+            second.SaveUi();
+            Assert.Equal(new[] { "/scripts/b.sql", "/scripts/shared.sql", "/scripts/a.sql" }, UiState.Load(files.State).RecentFiles);
+
+            for (var i = 0; i < 12; i++) first.Ui.AddRecent("/scripts/q" + i + ".sql");
+            first.SaveUi();
+            var merged = UiState.Load(files.State).RecentFiles;
+            Assert.Equal(UiState.MaxRecentFiles, merged.Count);
+            Assert.Equal("/scripts/q11.sql", merged[0]);
+        }
+
+        private static Window Question(Window window) => Assert.Single(window.OwnedWindows);
+
+        private static void Answer(Window question, string button)
+        {
+            Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(question).OfType<Button>().First(b => (b.Content as string) == button)
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        [AvaloniaFact]
+        public void A_tab_on_a_file_the_app_rewrote_follows_it_or_asks_before_saving_over_it()
+        {
+            using var files = new TempFiles();
+            var state = files.Load();
+            var window = new MainWindow(state, Array.Empty<string>());
+            window.Show();
+            window.OpenSettingsFile();
+            var tab = window.Active;
+            Assert.False(tab.ChangedOnDisk);
+
+            // Untouched in the tab: it shows what the dialog wrote.
+            SettingsFile.Save(state.SettingsPath, new[] { new SettingChange("formatting", "indentSize", 2) });
+            Assert.True(tab.ChangedOnDisk);
+            window.AppFileWritten(state.SettingsPath);
+            Assert.Contains("\"indentSize\": 2", tab.Editor.Text);
+            Assert.False(tab.IsModified);
+            Assert.False(tab.ChangedOnDisk);
+
+            // Changed in the tab, then written by the dialog: the tab keeps its text, and saving asks first.
+            tab.Editor.Text = "{ \"app\": { \"maxRows\": 5 } }";
+            SettingsFile.Save(state.SettingsPath, new[] { new SettingChange("formatting", "indentSize", 3) });
+            window.AppFileWritten(state.SettingsPath);
+            Assert.Contains("maxRows", tab.Editor.Text);
+            Press(window, PhysicalKey.S);
+            Answer(Question(window), "Cancel");
+            Assert.Contains("\"indentSize\": 3", File.ReadAllText(state.SettingsPath));
+            Assert.True(tab.IsModified);
+
+            Press(window, PhysicalKey.S);
+            Answer(Question(window), "Overwrite");
+            Assert.DoesNotContain("indentSize", File.ReadAllText(state.SettingsPath));
+            Assert.False(tab.IsModified);
+            Assert.Equal(5, state.MaxRows);
+            // Its own save is not a change on disk.
+            tab.Editor.Text += "\n";
+            Press(window, PhysicalKey.S);
+            Assert.Empty(window.OwnedWindows);
+            Assert.False(tab.IsModified);
+            window.CloseWithoutAsking();
+        }
+
+        [AvaloniaFact]
+        public async Task The_apps_own_files_are_text_not_scripts()
+        {
+            using var files = new TempFiles();
+            var window = new MainWindow(files.Load(), Array.Empty<string>());
+            window.Show();
+            window.OpenSettingsFile();
+            var tab = window.Active;
+            Assert.True(tab.Editor.PlainText);
+            tab.Editor.Text = "{ \"select\": 1,   \"from\": 2 }";
+            var said = "";
+            tab.Status += text => said = text;
+
+            tab.Editor.Format();
+            Assert.Equal("{ \"select\": 1,   \"from\": 2 }", tab.Editor.Text);
+            Assert.Contains("not a SQL script", said);
+            tab.Editor.CaretOffset = 4;
+            tab.Editor.ShowSuggestions(true);
+            Assert.Null(tab.Editor.OpenSuggestions);
+            await tab.RunAsync();
+            Assert.False(tab.ResultsVisible);
+            Assert.Contains("not sent", said);
+
+            // A script in another tab is still a script.
+            Assert.False(window.NewTab().Editor.PlainText);
+            window.CloseWithoutAsking();
+        }
+
+        [AvaloniaFact]
+        public void A_name_written_twice_in_the_settings_is_a_warning_not_a_crash()
+        {
+            using var files = new TempFiles();
+            const string twice = "{ \"app\": { \"maxRows\": 5 }, \"app\": { } }";
+            File.WriteAllText(files.Settings, twice);
+            Assert.Throws<InvalidDataException>(() => SettingsFile.Read(files.Settings, out _));
+            Assert.Throws<InvalidDataException>(() => SettingsFile.Save(files.Settings, new[] { new SettingChange("general", "folding", false) }));
+            Assert.Equal(twice, File.ReadAllText(files.Settings));
+
+            var state = files.Load();
+            Assert.Contains("settings.json", state.LoadWarning);
+            Assert.Equal(AppState.DefaultMaxRows, state.MaxRows);
+            var dialog = new SettingsDialog(state);
+            Assert.False(dialog.CanSave);
+
+            // Nested, and in the state file: the same.
+            File.WriteAllText(files.Settings, "{ \"sqlSense\": { \"general\": { \"folding\": false, \"folding\": true } } }");
+            Assert.NotNull(files.Load().LoadWarning);
+            Directory.CreateDirectory(Path.GetDirectoryName(files.State));
+            File.WriteAllText(files.State, "{ \"objects\": { \"shown\": false }, \"objects\": { } }");
+            Assert.Null(UiState.Load(files.State).ObjectsShown);
+
+            // Saved that way from a tab: said, and the settings in use stay.
+            File.WriteAllText(files.Settings, "{ }");
+            state = files.Load();
+            var window = new MainWindow(state, Array.Empty<string>());
+            window.Show();
+            window.OpenSettingsFile();
+            window.Active.Editor.Text = twice;
+            Press(window, PhysicalKey.S);
+            Assert.Equal(AppState.DefaultMaxRows, state.MaxRows);
+            window.CloseWithoutAsking();
         }
 
         [AvaloniaFact]
@@ -460,7 +748,7 @@ namespace SqlSense.App.Tests
             Assert.Equal(0xFFE81123, state.ColorFor("PROD-SQL", "Sales"));
             Assert.Equal(0xFF8E44AD, state.ColorFor("prod-sql", "staging"));
             // The app's own files are not "recent files".
-            Assert.Empty(window.RecentFiles());
+            Assert.Empty(state.Ui.RecentFiles);
             window.CloseWithoutAsking();
         }
 

@@ -43,7 +43,7 @@ namespace SqlSense.App.Views
         {
             _state = state;
             Title = "SqlSense Studio";
-            RestoreWindow(args);
+            RestoreWindow();
             FontSize = Ui.Text;
             Ui.Paint(this, BackgroundProperty, Ui.Chrome);
 
@@ -133,7 +133,7 @@ namespace SqlSense.App.Views
             root.Children.Add(statusFrame);
             root.Children.Add(_body);
             Content = root;
-            ShowObjects(_keepState && state.Ui.ObjectsShown is bool shown ? shown : state.ShowObjects);
+            ShowObjects(state.ShowObjects);
             // Raised on the loading thread, for any database: the list looks again at what the tab in front uses.
             SchemaService.SchemaLoaded += OnSchemaLoaded;
             Closed += (s, e) => SchemaService.SchemaLoaded -= OnSchemaLoaded;
@@ -217,7 +217,7 @@ namespace SqlSense.App.Views
             _objects.IsVisible = show;
             _objectsToggle.IsChecked = show;
             _body.Children[1].IsVisible = show;
-            _body.ColumnDefinitions[0].Width = show ? new GridLength(_objectsWidth) : new GridLength(0);
+            _body.ColumnDefinitions[0].Width = show ? new GridLength(Math.Min(_objectsWidth, MaxObjectsWidth(Width))) : new GridLength(0);
             if (show) _objects.Refresh();
         }
 
@@ -305,17 +305,7 @@ namespace SqlSense.App.Views
                 _status.Text = "This query has no database yet.";
                 return;
             }
-            try
-            {
-                _state.SetColor(server, database ? tab.Database : null, argb, remove);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                _status.Text = "Can't save " + _state.ColorsPath + ": " + ex.Message;
-                return;
-            }
-            foreach (var other in Tabs) other.RaiseChanged();
-            SyncToolbar();
+            WriteColor(server, database ? tab.Database : null, argb, remove);
         }
 
         /// <summary>The colour of a query's connection, or null.</summary>
@@ -394,7 +384,7 @@ namespace SqlSense.App.Views
             var current = Active;
             _tabs.Items.Add(item);
             _tabs.SelectedItem = item;
-            var name = current?.ConnectionName ?? (_keepState ? _state.StartConnectionName : _state.DefaultConnectionName);
+            var name = current?.ConnectionName ?? _closedConnection ?? _state.StartConnectionName;
             if (name != null)
             {
                 tab.UseConnection(name);
@@ -410,6 +400,8 @@ namespace SqlSense.App.Views
         {
             var tab = (QueryTab)item.Content;
             if (tab.IsModified && tab.Editor.Text.Trim().Length > 0 && !await Dialogs.ConfirmAsync(this, $"Close {tab.Title} without saving?", "Close")) return;
+            // When it was the last one, the query that takes its place stays on its connection.
+            _closedConnection = tab.ConnectionName;
             tab.Dispose();
             _tabs.Items.Remove(item);
             if (_tabs.Items.Count == 0) NewTab();
@@ -419,7 +411,9 @@ namespace SqlSense.App.Views
         {
             try
             {
-                var existing = _tabs.Items.OfType<TabItem>().FirstOrDefault(t => (t.Content as QueryTab)?.FilePath == path);
+                // One spelling of a path everywhere: a tab, the recent files and the app's own files are found by it.
+                path = Path.GetFullPath(path);
+                var existing = _tabs.Items.OfType<TabItem>().FirstOrDefault(t => AppState.SamePath((t.Content as QueryTab)?.FilePath, path));
                 if (existing != null)
                 {
                     _tabs.SelectedItem = existing;
@@ -471,6 +465,8 @@ namespace SqlSense.App.Views
             }
             try
             {
+                if (path == tab.FilePath && tab.ChangedOnDisk
+                    && !await Dialogs.ConfirmAsync(this, $"{tab.Title} was changed on disk after it was opened here. Overwrite it?", "Overwrite")) return;
                 tab.Save(path);
                 _status.Text = "Saved " + path;
                 RememberFile(path);

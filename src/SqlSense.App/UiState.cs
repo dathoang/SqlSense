@@ -122,7 +122,7 @@ namespace SqlSense.App
             try
             {
                 if (!File.Exists(path)) return state;
-                if (!(JsonNode.Parse(File.ReadAllText(path)) is JsonObject root))
+                if (!(JsonNode.Parse(File.ReadAllText(path), null, new JsonDocumentOptions { AllowDuplicateProperties = false }) is JsonObject root))
                 {
                     Log.Info("State not read: " + path + " is not a JSON object.");
                     return state;
@@ -156,7 +156,7 @@ namespace SqlSense.App
                         if (state.RecentFiles.Count < MaxRecentFiles) state.RecentFiles.Add(name);
                     }
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException || ex is InvalidOperationException || ex is FormatException)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException || ex is InvalidOperationException || ex is FormatException || ex is ArgumentException)
             {
                 Log.Info("State not read (" + path + "): " + ex.Message);
                 return new UiState();
@@ -193,11 +193,17 @@ namespace SqlSense.App
             foreach (var file in RecentFiles.Take(MaxRecentFiles)) files.Add((JsonNode)file);
             root["recentFiles"] = files;
 
-            var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-            Directory.CreateDirectory(directory);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, root.ToJsonString(Indented) + Environment.NewLine);
-            File.Move(temp, path, overwrite: true);
+            AtomicFile.Write(path, root.ToJsonString(Indented) + Environment.NewLine);
+        }
+
+        /// <summary>Adds the files another instance remembered, after this one's own, up to the most there may be.</summary>
+        public void MergeRecent(UiState other)
+        {
+            foreach (var file in other.RecentFiles)
+            {
+                if (RecentFiles.Count >= MaxRecentFiles) break;
+                if (!RecentFiles.Contains(file)) RecentFiles.Add(file);
+            }
         }
 
         private static bool IsNumber(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
