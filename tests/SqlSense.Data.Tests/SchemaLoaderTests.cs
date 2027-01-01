@@ -42,5 +42,20 @@ namespace SqlSense.Data.Tests
         {
             Assert.Equal(expected, SchemaLoader.TypeText(name, maxLength, 0, 0));
         }
+
+        [Theory]
+        [InlineData("decimal", 9, 10, 2, "decimal(10, 2)", "decimal")]
+        [InlineData("Time", 5, 16, 7, "Time", "Time")]
+        [InlineData("time", 4, 12, 3, "time(3)", "time")]
+        [InlineData("VarChar", 10, 0, 0, "VarChar(10)", "VarChar")]
+        [InlineData("nchar", 4, 0, 0, "nchar(2)", "nchar")]
+        [InlineData("vector", 20, 0, 0, "vector(3)", "vector")]
+        [InlineData("Code", 10, 0, 0, "Code", "Code")]
+        public void Only_a_system_type_is_given_dimensions(string name, short maxLength, byte precision, byte scale, string system, string userDefined)
+        {
+            Assert.Equal(system, SchemaLoader.TypeText(name, maxLength, precision, scale));
+            // An alias type dbo.[decimal] is written [dbo].[decimal], not [dbo].[decimal(10, 2)].
+            Assert.Equal(userDefined, SchemaLoader.TypeText(name, maxLength, precision, scale, userDefined: true));
+        }
     }
 }

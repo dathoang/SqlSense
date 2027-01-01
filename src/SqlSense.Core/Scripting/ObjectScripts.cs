@@ -64,8 +64,9 @@ namespace SqlSense.Core.Scripting
         private static bool LacksDimensions(DbColumn column) =>
             string.IsNullOrEmpty(column.TypeSchema) && Ci.Equals((column.DataType ?? "").Trim(), "vector");
 
+        /// <summary>The built-in type: a user-defined type of that name (it has a schema) is written like any other column.</summary>
         private static bool IsRowVersion(DbColumn column) =>
-            Ci.Equals(column.DataType, "timestamp") || Ci.Equals(column.DataType, "rowversion");
+            string.IsNullOrEmpty(column.TypeSchema) && (Ci.Equals(column.DataType, "timestamp") || Ci.Equals(column.DataType, "rowversion"));
 
         /// <summary>
         /// Columns an INSERT or UPDATE can give a value: not identity, computed, rowversion or GENERATED ALWAYS,
@@ -270,18 +271,21 @@ namespace SqlSense.Core.Scripting
         private static bool IsVariableName(string name) =>
             name.Length > 1 && name.Skip(1).All(c => char.IsLetterOrDigit(c) || c == '_' || c == '@' || c == '#' || c == '$');
 
-        private static bool IsCursor(DbParameter parameter) => Ci.Equals(parameter.DataType, "cursor");
+        private static bool IsCursor(DbParameter parameter) =>
+            string.IsNullOrEmpty(parameter.TypeSchema) && Ci.Equals(parameter.DataType, "cursor");
 
         private static string Describe(DbParameter parameter) =>
             Plain(parameter.DataType) + (parameter.IsOutput ? ", output" : "") + (parameter.HasDefault ? ", optional" : "");
 
         /// <summary>
         /// The table type a parameter is of: the one with its type's schema and name. Metadata without the type's
-        /// schema (none loaded) is matched by name, and only when one table type has that name.
+        /// schema (none loaded) is matched by name, and only when one table type has that name and no built-in
+        /// type does: a table type can be called dbo.Json or dbo.[Date], and then the metadata has its schema.
         /// </summary>
         private static DbObject TableTypeOf(DbParameter parameter, DatabaseSchema schema)
         {
-            if (schema == null || IsBuiltIn((parameter.DataType ?? "").Trim())) return null;
+            if (schema == null) return null;
+            if (string.IsNullOrEmpty(parameter.TypeSchema) && IsBuiltIn((parameter.DataType ?? "").Trim())) return null;
             var types = schema.Objects.Where(o => o.Kind == DbObjectKind.TableType && Ci.Equals(o.Name, parameter.DataType)).ToList();
             if (!string.IsNullOrEmpty(parameter.TypeSchema)) return types.FirstOrDefault(t => Ci.Equals(t.Schema, parameter.TypeSchema));
             return types.Count == 1 ? types[0] : null;

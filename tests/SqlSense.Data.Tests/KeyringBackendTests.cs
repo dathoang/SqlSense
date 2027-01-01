@@ -103,6 +103,63 @@ namespace SqlSense.Data.Tests
             }
         }
 
+        /// <summary>A keyring whose read of a password takes until the gate opens, and answers what was there when it began.</summary>
+        private sealed class SlowReadKeyring : ISecretStore
+        {
+            public readonly ManualResetEventSlim Gate = new ManualResetEventSlim(false);
+            public readonly SemaphoreSlim Entered = new SemaphoreSlim(0);
+            private readonly object _sync = new object();
+            private string _secret = "old";
+
+            public string Get(string name)
+            {
+                string read;
+                lock (_sync) read = _secret;
+                Entered.Release();
+                Gate.Wait();
+                return read;
+            }
+
+            public void Set(string name, string secret) { lock (_sync) _secret = secret; }
+            public void Remove(string name) { lock (_sync) _secret = null; }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_read_in_flight_does_not_bring_back_a_password_changed_meanwhile(bool set)
+        {
+            var keyring = new SlowReadKeyring();
+            var cached = SecretStore.Cached(keyring);
+            try
+            {
+                string first = null;
+                var reader = new Thread(() => first = cached.Get("Prod"));
+                reader.Start();
+                keyring.Entered.Wait();   // the reader has the old password in hand and is not back yet
+
+                var writer = new Thread(() =>
+                {
+                    if (set) cached.Set("PROD", "new");
+                    else cached.Remove("PROD");
+                });
+                writer.Start();
+                // The writer waits for the reader (or, the bug, is done already).
+                SpinWait.SpinUntil(() => (writer.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+                Assert.True(writer.IsAlive, "the change went ahead of a read in flight");
+
+                keyring.Gate.Set();
+                reader.Join();
+                writer.Join();
+                Assert.Equal("old", first);
+                Assert.Equal(set ? "new" : null, cached.Get("prod"));
+            }
+            finally
+            {
+                keyring.Gate.Set();
+            }
+        }
+
         [Fact]
         public void Every_keyring_and_the_cache_spell_a_name_the_same_way()
         {

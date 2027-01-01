@@ -33,8 +33,9 @@ namespace SqlSense.Core.Completion
                 if (!used.Contains(alias + n)) return alias + n;
         }
 
+        /// <summary>A word completion offers as a keyword, or one the server reserves (plan, user, file …): not an alias without brackets.</summary>
         private static bool IsKeyword(string word) =>
-            SqlVocabulary.Keywords.Contains(word.ToUpperInvariant());
+            SqlVocabulary.Keywords.Contains(word.ToUpperInvariant()) || SqlVocabulary.IsReservedWord(word);
     }
 
     /// <summary>

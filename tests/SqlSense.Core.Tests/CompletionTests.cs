@@ -417,6 +417,11 @@ namespace SqlSense.Core.Tests
             Assert.Equal("oi", AliasGenerator.Generate("order_items", new string[0]));
             Assert.Equal("c2", AliasGenerator.Generate("Customers", new[] { "c" }));
             Assert.Equal("as1", AliasGenerator.Generate("ArchiveStore", new string[0]));
+            // Reserved words completion does not offer are no alias either.
+            Assert.Equal("plan1", AliasGenerator.Generate("PriceListAdjustmentNotes", new string[0]));
+            Assert.Equal("user1", AliasGenerator.Generate("UnitSalesEntryRows", new string[0]));
+            Assert.Equal("file1", AliasGenerator.Generate("Feed_Import_Log_Entries", new string[0]));
+            Assert.Equal("file12", AliasGenerator.Generate("Feed_Import_Log_Entries", new[] { "file1" }));
         }
     }
 }

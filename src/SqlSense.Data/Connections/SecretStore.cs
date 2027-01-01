@@ -269,7 +269,7 @@ namespace SqlSense.Data.Connections
                 // One read per name at a time: a connect asks from two threads at once (the query's connection and
                 // the schema load), and each call to the keyring can be a prompt. The second waits for the first
                 // and takes its answer. Other names are not held up. (One small object per name ever asked for.)
-                lock (_reading.GetOrAdd(key, _ => new object()))
+                lock (LockFor(key))
                 {
                     if (TryKnown(key, out secret)) return secret;
                     secret = _inner.Get(name);
@@ -279,16 +279,29 @@ namespace SqlSense.Data.Connections
                 }
             }
 
+            private object LockFor(string key) => _reading.GetOrAdd(key, _ => new object());
+
+            // Set and Remove take the name's lock too: a read that began before them would otherwise finish after
+            // and remember the password they replaced. (They wait for a read at the keyring's prompt, which the
+            // keyring would make them do anyway. One lock at a time, and nothing under it calls back here.)
             public void Set(string name, string secret)
             {
-                _inner.Set(name, secret);
-                _known[KeyFor(name)] = (secret, DateTime.UtcNow);
+                var key = KeyFor(name);
+                lock (LockFor(key))
+                {
+                    _inner.Set(name, secret);
+                    _known[key] = (secret, DateTime.UtcNow);
+                }
             }
 
             public void Remove(string name)
             {
-                _known.TryRemove(KeyFor(name), out _);
-                _inner.Remove(name);
+                var key = KeyFor(name);
+                lock (LockFor(key))
+                {
+                    _known.TryRemove(key, out _);
+                    _inner.Remove(name);
+                }
             }
         }
     }

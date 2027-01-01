@@ -240,6 +240,188 @@ namespace SqlSense.Core.Tests
         public void Data_types(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
 
         [Theory]
+        // The type in CAST(@variable AS …), and the later parameters of a line of a parameter list.
+        [InlineData("SET @n = CAST(@s AS int);", "int", SqlClass.DataType)]
+        [InlineData("WHERE Id = TRY_CAST(@id AS bigint)", "bigint", SqlClass.DataType)]
+        [InlineData("SELECT CAST(@d AS date)", "date", SqlClass.DataType)]
+        [InlineData("CASE WHEN @z IS NULL THEN 0 ELSE CAST(@z AS bigint) END", "bigint", SqlClass.DataType)]
+        [InlineData("SELECT CAST(@d AS date) AS date", "date", SqlClass.DataType)]
+        [InlineData("    @a AS int, @b AS date", "int", SqlClass.DataType)]
+        [InlineData("    @a AS int, @b AS date", "date", SqlClass.DataType)]
+        [InlineData("    @a AS varchar(10) = NULL, @b AS date, @c AS bit", "bit", SqlClass.DataType)]
+        [InlineData("    @a int, @b AS date", "date", SqlClass.DataType)]
+        [InlineData("CREATE PROC p (@a AS int, @b AS date) AS", "date", SqlClass.DataType)]
+        // Column lists after a SELECT that ended earlier on the line.
+        [InlineData("IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE name = 'Flag') ALTER TABLE dbo.T ADD Flag bit NOT NULL DEFAULT 0;", "bit", SqlClass.DataType)]
+        [InlineData("IF NOT EXISTS (SELECT 1 FROM t) ALTER TABLE t ADD a int NOT NULL DEFAULT (0), b date", "date", SqlClass.DataType)]
+        [InlineData("IF EXISTS (SELECT 1 FROM t) ALTER TABLE t ALTER COLUMN a date NOT NULL", "date", SqlClass.DataType)]
+        [InlineData("IF NOT EXISTS (SELECT 1 FROM t) CREATE TABLE t (id int NOT NULL, name varchar(50))", "int", SqlClass.DataType)]
+        [InlineData("IF NOT EXISTS (SELECT 1 FROM t) CREATE TABLE t (id int NOT NULL, name varchar(50))", "varchar", SqlClass.DataType)]
+        [InlineData("IF OBJECT_ID('x') IS NULL AND NOT EXISTS (SELECT 1) CREATE TABLE [dbo].[t] (created date)", "date", SqlClass.DataType)]
+        [InlineData("IF NOT EXISTS (SELECT 1) CREATE TABLE tempdb..#t (created date)", "date", SqlClass.DataType)]
+        // What may follow a declared type.
+        [InlineData("    CustomerId int FOREIGN KEY REFERENCES dbo.Customers (Id),", "int", SqlClass.DataType)]
+        [InlineData("    Total money INDEX ix_total,", "money", SqlClass.DataType)]
+        [InlineData("    Card varchar(20) ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = k),", "varchar", SqlClass.DataType)]
+        [InlineData("    Secret date HIDDEN,", "date", SqlClass.DataType)]
+        [InlineData("    Email varchar(100) MASKED WITH (FUNCTION = 'email()') NULL,", "varchar", SqlClass.DataType)]
+        [InlineData("    a int SPARSE, b uniqueidentifier ROWGUIDCOL, c date GENERATED ALWAYS AS ROW START,", "int", SqlClass.DataType)]
+        [InlineData("    a int SPARSE, b uniqueidentifier ROWGUIDCOL, c date GENERATED ALWAYS AS ROW START,", "uniqueidentifier", SqlClass.DataType)]
+        [InlineData("    a int SPARSE, b uniqueidentifier ROWGUIDCOL, c date GENERATED ALWAYS AS ROW START,", "date", SqlClass.DataType)]
+        [InlineData("    a int CONSTRAINT pk PRIMARY KEY, b int UNIQUE, c int CHECK (c > 0), d bit DEFAULT 0, e int IDENTITY,", "bit", SqlClass.DataType)]
+        [InlineData("CREATE SEQUENCE dbo.Seq AS bigint START WITH 1", "bigint", SqlClass.DataType)]
+        [InlineData("ALTER SEQUENCE [Seq] AS int", "int", SqlClass.DataType)]
+        [InlineData("SELECT IDENTITY(int, 1, 1) AS id INTO #t", "int", SqlClass.DataType)]
+        // CHAR and NCHAR are functions too.
+        [InlineData("SET @crlf = CHAR(13) + CHAR(10);", "CHAR", SqlClass.Function)]
+        [InlineData("SELECT REPLACE(x, CHAR(9), ' '), NCHAR(160)", "CHAR", SqlClass.Function)]
+        [InlineData("SELECT REPLACE(x, CHAR(9), ' '), NCHAR(160)", "NCHAR", SqlClass.Function)]
+        [InlineData("DECLARE @c char(3), @n nchar(1)", "char", SqlClass.DataType)]
+        [InlineData("DECLARE @c char(3), @n nchar(1)", "nchar", SqlClass.DataType)]
+        [InlineData("    code char(3) NOT NULL,", "char", SqlClass.DataType)]
+        [InlineData("SELECT CAST(x AS char(10)), CONVERT(nchar(2), y)", "char", SqlClass.DataType)]
+        [InlineData("SELECT CAST(x AS char(10)), CONVERT(nchar(2), y)", "nchar", SqlClass.DataType)]
+        [InlineData("SELECT t.char, nchar FROM t", "char", SqlClass.Identifier)]
+        [InlineData("SELECT t.char, nchar FROM t", "nchar", SqlClass.Identifier)]
+        [InlineData("INSERT INTO char (a) VALUES (1)", "char", SqlClass.Identifier)]
+        // A function after ON whose comparison, or whose other arguments, are on the next line.
+        [InlineData("    ON ISNULL(a.x, 0)", "ISNULL", SqlClass.Function)]
+        [InlineData("JOIN b ON COALESCE(a.Id,", "COALESCE", SqlClass.Function)]
+        [InlineData("JOIN b ON ISNULL(a.Id,", "ISNULL", SqlClass.Function)]
+        [InlineData("JOIN b ON LEFT(name, 3)", "LEFT", SqlClass.Function)]
+        [InlineData("JOIN b WITH (INDEX(ix)) ON UPPER(a.Code)", "UPPER", SqlClass.Function)]
+        // Frames and samples.
+        [InlineData("FROM dbo.Big TABLESAMPLE (1000 ROWS)", "ROWS", SqlClass.Keyword)]
+        [InlineData("FROM dbo.Big TABLESAMPLE (10 PERCENT)", "PERCENT", SqlClass.Keyword)]
+        [InlineData("    SUM(x) OVER (ORDER BY d ROWS BETWEEN", "ROWS", SqlClass.Keyword)]
+        [InlineData("    SUM(x) OVER (PARTITION BY a ORDER BY t.d DESC, e RANGE BETWEEN", "RANGE", SqlClass.Keyword)]
+        [InlineData("        ORDER BY d ROWS BETWEEN", "ROWS", SqlClass.Keyword)]
+        public void What_the_review_found(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
+
+        [Theory]
+        // The parameters of a routine named like a built-in function.
+        [InlineData("CREATE FUNCTION dbo.Trim (@s AS varchar(100)) RETURNS varchar(100)", "varchar", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION dbo.Concat (@a AS int, @b AS date)", "int", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION dbo.Concat (@a AS int, @b AS date)", "date", SqlClass.DataType)]
+        [InlineData("CREATE OR ALTER FUNCTION dbo.Format(@s AS nvarchar(50))", "nvarchar", SqlClass.DataType)]
+        [InlineData("ALTER FUNCTION dbo.Left (@s AS varchar(10), @n AS int)", "int", SqlClass.DataType)]
+        [InlineData("CREATE PROCEDURE dbo.Format (@s AS varchar(100), @n int)", "varchar", SqlClass.DataType)]
+        [InlineData("CREATE PROCEDURE dbo.Format (@s AS varchar(100), @n int)", "int", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION Trim (@s AS varchar(100))", "varchar", SqlClass.DataType)]
+        [InlineData("CREATE PROC Format (@s AS date)", "date", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION [dbo].Trim (@s AS date)", "date", SqlClass.DataType)]
+        // … while in a call of the built-in one it is still a value and its alias.
+        [InlineData("DECLARE @x int = TRIM(@a AS date)", "date", SqlClass.Identifier)]
+        [InlineData("CREATE PROC p AS SELECT CONCAT(@a AS date)", "date", SqlClass.Identifier)]
+        // In a partition function it can only be the type.
+        [InlineData("CREATE PARTITION FUNCTION pf (char(3)) AS RANGE LEFT FOR VALUES ('a')", "char", SqlClass.DataType)]
+        [InlineData("CREATE PARTITION FUNCTION dbo.[pf] (nchar(3))", "nchar", SqlClass.DataType)]
+        [InlineData("CREATE PARTITION FUNCTION pf (int) AS RANGE RIGHT FOR VALUES (1, 100)", "int", SqlClass.DataType)]
+        [InlineData("CREATE PARTITION FUNCTION pf (datetime2(3)) AS RANGE RIGHT", "datetime2", SqlClass.DataType)]
+        [InlineData("SELECT $PARTITION.pf(date) FROM t", "date", SqlClass.Identifier)]
+        [InlineData("SELECT dbo.fn(date), function pf (int) FROM t", "date", SqlClass.Identifier)]
+        [InlineData("CREATE FUNCTION dbo.pf (date) RETURNS int", "date", SqlClass.Identifier)]
+        // char( where the type cannot be told from the function on this line: plain.
+        [InlineData("        nchar(max)", "nchar", SqlClass.Identifier)]
+        [InlineData("        NCHAR(160),", "NCHAR", SqlClass.Identifier)]
+        [InlineData("        char(8) NOT NULL,", "char", SqlClass.Identifier)]
+        [InlineData("        AS char(10) COLLATE Latin1_General_CI_AS)", "char", SqlClass.Identifier)]
+        // … but a call that starts a line is a call when its argument, or what follows it, says so.
+        [InlineData("    CHAR(13) + CHAR(10) AS crlf,", "CHAR", SqlClass.Function)]
+        [InlineData("    CHAR(13) + 'x'", "CHAR", SqlClass.Function)]
+        [InlineData("    CHAR(@code)", "CHAR", SqlClass.Function)]
+        [InlineData("    CHAR(65 + n)", "CHAR", SqlClass.Function)]
+        [InlineData("    AS CHAR(65) + 'x'", "CHAR", SqlClass.Function)]
+        [InlineData("    NCHAR(160) AS nbsp,", "NCHAR", SqlClass.Function)]
+        [InlineData("    CHAR(n),", "CHAR", SqlClass.Function)]
+        [InlineData("    AS NCHAR(@c))", "NCHAR", SqlClass.Function)]
+        [InlineData("        AS char(10))", "char", SqlClass.Identifier)]
+        [InlineData("        char(8), d, 112)", "char", SqlClass.Identifier)]
+        [InlineData("    nchar(2)", "nchar", SqlClass.Identifier)]
+        // … and where it can, as before.
+        [InlineData("    + CHAR(13)", "CHAR", SqlClass.Function)]
+        [InlineData("    , CHAR(13) AS cr", "CHAR", SqlClass.Function)]
+        [InlineData("SELECT x AS y, CHAR(10)", "CHAR", SqlClass.Function)]
+        [InlineData("SELECT dbo.pf(CHAR(65))", "CHAR", SqlClass.Function)]
+        [InlineData("CREATE FUNCTION f (@a int) RETURNS int AS BEGIN RETURN (ASCII(CHAR(@a))) END", "CHAR", SqlClass.Function)]
+        [InlineData("    AS char(10),", "char", SqlClass.Identifier)]
+        [InlineData("SELECT CAST(x AS char(10))", "char", SqlClass.DataType)]
+        // A full-text index's column and its language are no expression.
+        [InlineData("    ON log (a LANGUAGE 1033)", "log", SqlClass.Identifier)]
+        [InlineData("    ON log (a LANGUAGE 1033, b LANGUAGE 0x0409)", "log", SqlClass.Identifier)]
+        [InlineData("    ON log (a LANGUAGE 'English')", "log", SqlClass.Identifier)]
+        [InlineData("    ON log (a LANGUAGE 1033, b LANGUAGE 'English')", "log", SqlClass.Identifier)]
+        [InlineData("    ON LOG(a.x, 'English')", "LOG", SqlClass.Function)]
+        [InlineData("    ON ISNULL(language, 'English')", "ISNULL", SqlClass.Function)]
+        [InlineData("    ON LOG(a.x + 1033)", "LOG", SqlClass.Function)]
+        [InlineData("    ON ISNULL(a.language, 1033)", "ISNULL", SqlClass.Function)]
+        // TABLESAMPLE in its other forms.
+        [InlineData("FROM dbo.Big TABLESAMPLE SYSTEM (50 ROWS)", "ROWS", SqlClass.Keyword)]
+        [InlineData("FROM dbo.Big TABLESAMPLE (CAST(@n AS int) ROWS)", "ROWS", SqlClass.Keyword)]
+        [InlineData("FROM dbo.Big TABLESAMPLE SYSTEM (@n ROWS) REPEATABLE (1)", "ROWS", SqlClass.Keyword)]
+        [InlineData("SELECT system (50 rows)", "rows", SqlClass.Identifier)]
+        [InlineData("SELECT f(COUNT(*) rows)", "rows", SqlClass.Identifier)]
+        [InlineData("FROM dbo.Big TABLESAMPLE (10 PERCENT) rows", "rows", SqlClass.Identifier)]
+        public void What_the_second_review_found(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
+
+        [Theory]
+        [InlineData("SELECT offset, COUNT(*) rows FROM t", "rows")]
+        [InlineData("SELECT offset, COUNT(*) rows FROM t", "offset")]
+        [InlineData("SELECT x offset, 5 rows, @n row FROM t", "rows")]
+        [InlineData("SELECT x offset, 5 rows, @n row FROM t", "row")]
+        [InlineData("SELECT SUM(x) OVER (ORDER BY d) s FROM t WHERE rows BETWEEN", "rows")]
+        [InlineData("    AND rows BETWEEN", "rows")]
+        [InlineData("ORDER BY a, rows BETWEEN", "rows")]
+        [InlineData("    AND t.range BETWEEN", "range")]
+        [InlineData("SELECT (1000) rows", "rows")]
+        [InlineData("SELECT f(1000 rows)", "rows")]
+        [InlineData("CREATE INDEX ix ON log (a)", "log")]
+        [InlineData("CREATE UNIQUE NONCLUSTERED INDEX ix ON log (a,", "log")]
+        [InlineData("CREATE INDEX ix ON log (a DESC, b)", "log")]
+        [InlineData("CREATE INDEX ix ON log (a); -- then", "log")]
+        [InlineData("CREATE STATISTICS st ON log (a, b)", "log")]
+        [InlineData("    ON log (a, b)", "log")]
+        [InlineData("    ON log (a) WITH (ONLINE = ON)", "log")]
+        [InlineData("SELECT @today AS date, @amount AS money", "money")]
+        [InlineData("    @a AS total, @b AS date", "date")]
+        [InlineData("DECLARE @x int = (SELECT @today AS date)", "date")]
+        [InlineData("SELECT ISNULL(@a AS date)", "date")]
+        [InlineData("SELECT sequence AS date", "date")]
+        [InlineData("SELECT s.sequence AS date", "date")]
+        [InlineData("SELECT (identity) int", "int")]
+        [InlineData("SELECT total money, created date FROM (SELECT 1) t", "date")]
+        [InlineData("IF EXISTS (SELECT 1) SELECT total money, created date FROM t", "date")]
+        [InlineData("SELECT total money index, created date hidden FROM t", "money")]
+        [InlineData("SELECT total money index, created date hidden FROM t", "date")]
+        [InlineData("SELECT x FROM mytable (created date)", "date")]
+        [InlineData("SELECT t.add, created date FROM t", "date")]
+        public void The_fixes_paint_no_name(string line, string word) => Assert.Equal(SqlClass.Identifier, Of(line, word));
+
+        [Fact]
+        public void The_new_looks_along_a_line_are_bounded_too()
+        {
+            var piece = "ON ISNULL ( a , ORDER BY d ROWS BETWEEN offset , x AS date , ( CHAR ( 1 TABLESAMPLE ( 5 ROWS ) dbo . Seq AS int , ADD c date , ";
+            var line = string.Concat(Enumerable.Repeat(piece, 10000)) + "ORDER BY d ROWS BETWEEN";
+            var spans = new List<ClassifiedSpan>();
+            SqlClassifier.ClassifyLine(piece, SqlClassifier.Code, spans);
+            spans.Clear();
+            var watch = Stopwatch.StartNew();
+            var state = SqlClassifier.ClassifyLine(line, SqlClassifier.Code, spans);
+            _output.WriteLine($"one line of {line.Length / 1024} KB, {spans.Count} spans: {watch.Elapsed.TotalMilliseconds:F0} ms");
+            Assert.Equal(SqlClassifier.ScanLine(line, 0, line.Length, SqlClassifier.Code), state);
+            Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());
+        }
+
+        [Fact]
+        public void The_reserved_words_can_be_made_ready_ahead()
+        {
+            SqlVocabulary.Warm();
+            SqlVocabulary.Warm();
+            Assert.True(SqlVocabulary.IsReservedWord("select"));
+            Assert.False(SqlVocabulary.IsReservedWord("customers"));
+        }
+
+        [Theory]
         [InlineData("SELECT * FROM sys.objects o", "sys", SqlClass.SystemObject)]
         [InlineData("SELECT * FROM sys.objects o", "objects", SqlClass.SystemObject)]
         [InlineData("FROM master.sys.databases", "databases", SqlClass.SystemObject)]

@@ -145,7 +145,9 @@ namespace SqlSense.Schema
         {
             if (conn == null || conn.Unsupported != null) return false;
             var database = DatabaseFor(conn, databaseOverride);
-            var entry = Cache.GetOrAdd(KeyFor(conn, database), _ => new Entry());
+            // With the server's key, as Get makes it: an entry first made here lends its server-level lists too.
+            var serverKey = ServerKeyFor(conn);
+            var entry = Cache.GetOrAdd(KeyFor(conn, database), _ => new Entry { ServerKey = serverKey });
             lock (entry) entry.ForceReload = true;
             Get(conn, databaseOverride);
             return true;

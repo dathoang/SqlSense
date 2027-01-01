@@ -352,6 +352,13 @@ namespace SqlSense.Core.Language
         public static bool IsReservedWord(string word) => word != null && LexerKeywords.Value.Contains(word);
 
         /// <summary>
+        /// Builds the reserved-word set now instead of at the first word that asks: it costs some tens of
+        /// milliseconds when it is the process's first use of the lexer. Safe from any thread, and to call twice;
+        /// meant for a background thread at start-up.
+        /// </summary>
+        public static void Warm() => IsReservedWord("SELECT");
+
+        /// <summary>
         /// The words the lexer reads as keywords, asked of the lexer itself, once: completion quotes thousands of
         /// names per list and the editor colours every word it draws, so lexing each would be felt. Every keyword token type is named after its word
         /// (CurrentUser is CURRENT_USER), so the type names, with and without the underscores, are the candidates;
