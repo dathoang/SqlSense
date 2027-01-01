@@ -173,11 +173,7 @@ namespace SqlSense.App.Views
         }
 
         /// <summary>The platform's gestures for Copy (Ctrl+C; Cmd+C on macOS).</summary>
-        internal static IReadOnlyList<KeyGesture> CopyGestures()
-        {
-            var platform = Application.Current?.PlatformSettings?.HotkeyConfiguration.Copy;
-            return platform != null && platform.Count > 0 ? (IReadOnlyList<KeyGesture>)platform : new[] { new KeyGesture(Key.C, KeyModifiers.Control) };
-        }
+        internal static IReadOnlyList<KeyGesture> CopyGestures() => Ui.CopyGestures();
 
         internal void CopyName()
         {

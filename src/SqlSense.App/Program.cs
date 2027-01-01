@@ -7,11 +7,31 @@ namespace SqlSense.App
     {
         // No Avalonia or SynchronizationContext-reliant code before AppMain: things aren't initialized yet.
         [STAThread]
-        public static void Main(string[] args)
+        public static int Main(string[] args)
         {
+            if (UsageError(args) is string usage)
+            {
+                Console.Error.WriteLine(usage);
+                return 2;
+            }
             AppLog.Start();
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
+
+        public const string ScreenshotOption = "--screenshot";
+
+        /// <summary>The picture "--screenshot &lt;file&gt;" asks for (the self-check); null when it isn't asked for.</summary>
+        internal static string ScreenshotPath(string[] args)
+        {
+            var at = Array.IndexOf(args ?? Array.Empty<string>(), ScreenshotOption);
+            return at >= 0 && at + 1 < args.Length && !args[at + 1].StartsWith("--", StringComparison.Ordinal) && args[at + 1].Length > 0 ? args[at + 1] : null;
+        }
+
+        /// <summary>What is wrong with the command line, in one line; null when nothing is.</summary>
+        internal static string UsageError(string[] args) =>
+            Array.IndexOf(args ?? Array.Empty<string>(), ScreenshotOption) >= 0 && ScreenshotPath(args) == null
+                ? "sqlsense-studio: --screenshot needs the file to write the picture to: --screenshot <file.png>"
+                : null;
 
         public static AppBuilder BuildAvaloniaApp()
         {

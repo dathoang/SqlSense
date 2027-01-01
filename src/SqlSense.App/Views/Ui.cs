@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -241,6 +243,23 @@ namespace SqlSense.App.Views
             else splitter.Height = Space1;
             return Paint(splitter, TemplatedControl.BackgroundProperty, Divider);
         }
+
+        // ------------------------------------------------------------------ keys
+
+        /// <summary>The platform's gestures for Copy (Ctrl+C; Cmd+C on macOS).</summary>
+        public static IReadOnlyList<KeyGesture> CopyGestures() =>
+            Gestures(Application.Current?.PlatformSettings?.HotkeyConfiguration.Copy, Key.C);
+
+        /// <summary>The platform's gestures for Select All (Ctrl+A; Cmd+A on macOS).</summary>
+        public static IReadOnlyList<KeyGesture> SelectAllGestures() =>
+            Gestures(Application.Current?.PlatformSettings?.HotkeyConfiguration.SelectAll, Key.A);
+
+        /// <summary>The key the platform's commands are given with: Ctrl, or Cmd on macOS.</summary>
+        public static KeyModifiers CommandModifier =>
+            Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+
+        private static IReadOnlyList<KeyGesture> Gestures(List<KeyGesture> platform, Key key) =>
+            platform != null && platform.Count > 0 ? (IReadOnlyList<KeyGesture>)platform : new[] { new KeyGesture(key, CommandModifier) };
 
         /// <summary>The swatch of a connection colour: a small disc, outlined so a pale colour still shows.</summary>
         public static Border Swatch(double size)

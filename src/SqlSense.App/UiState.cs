@@ -94,7 +94,7 @@ namespace SqlSense.App
         public List<string> RecentFiles { get; } = new List<string>();
 
         /// <summary>state.json in the directory of the log (~/.local/state/sqlsense).</summary>
-        public static string DefaultPath => Path.Combine(Path.GetDirectoryName(AppLog.FilePath), "state.json");
+        public static string DefaultPath => Path.Combine(Path.GetDirectoryName(AppLog.DefaultFilePath), "state.json");
 
         public void AddRecent(string path)
         {
@@ -108,9 +108,28 @@ namespace SqlSense.App
                 return;
             }
             RecentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.Ordinal));
+            _gone.Remove(path);
             RecentFiles.Insert(0, path);
             if (RecentFiles.Count > MaxRecentFiles) RecentFiles.RemoveRange(MaxRecentFiles, RecentFiles.Count - MaxRecentFiles);
         }
+
+        /// <summary>Takes a file off the list (it is gone).</summary>
+        public void RemoveRecent(string path)
+        {
+            try
+            {
+                path = Path.GetFullPath(path);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException || ex is System.Security.SecurityException)
+            {
+                return;
+            }
+            RecentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.Ordinal));
+            _gone.Add(path);
+        }
+
+        /// <summary>Files taken off the list in this session: another instance's copy of the list doesn't bring them back.</summary>
+        private readonly HashSet<string> _gone = new HashSet<string>(StringComparer.Ordinal);
 
         // ------------------------------------------------------------------ file
 
@@ -202,7 +221,7 @@ namespace SqlSense.App
             foreach (var file in other.RecentFiles)
             {
                 if (RecentFiles.Count >= MaxRecentFiles) break;
-                if (!RecentFiles.Contains(file)) RecentFiles.Add(file);
+                if (!RecentFiles.Contains(file) && !_gone.Contains(file)) RecentFiles.Add(file);
             }
         }
 

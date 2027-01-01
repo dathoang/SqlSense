@@ -11,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using SqlSense.App.Data;
 using SqlSense.Core.Completion;
 using SqlSense.Core.Connections;
 using SqlSense.Core.Schema;
@@ -112,15 +113,24 @@ namespace SqlSense.App.Views
 
             _tabs.Padding = new Thickness(0);
 
-            _objects = new ObjectBrowser(() => Active?.CurrentSchema);
+            // The list is filled for the query in front at that moment, and everything done from it is for that
+            // query on that connection: it follows a change of query only a little later (RefreshObjects).
+            _objects = new ObjectBrowser(() =>
+            {
+                var tab = Active;
+                _listOrigin = tab == null ? null : new ScriptOrigin(tab);
+                return tab?.CurrentSchema;
+            });
             _objects.InsertName += name =>
             {
-                var editor = Active?.Editor;
-                if (editor == null) return;
+                // Only into the query the list is for, and only while that one is in front.
+                var origin = _listOrigin;
+                if (!IsLive(origin) || !ReferenceEquals(Active, origin.Tab)) return;
+                var editor = origin.Tab.Editor;
                 editor.Document.Replace(editor.SelectionStart, editor.SelectionLength, name);
                 editor.Focus();
             };
-            _objects.OpenScript += text => OpenScript(InDatabase(text, _objects.Database, Active));
+            _objects.OpenScript += text => OpenScript(text, _listOrigin, _objects.Database);
             _objects.ScriptObject += obj => _ = ScriptObjectAsync(obj);
             _objects.ScriptObjectAsCreate += obj => _ = ScriptObjectAsync(obj, alter: false);
             var splitter = Ui.Splitter(true);
@@ -143,23 +153,50 @@ namespace SqlSense.App.Views
             Closed += (s, e) => SchemaService.SchemaLoaded -= OnSchemaLoaded;
 
             AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            AppLog.Problem += text => Dispatcher.UIThread.Post(() => _status.Text = text);
-            SchemaStatus.Sink = (kind, label, message) => Dispatcher.UIThread.Post(() => _schema.Text = message);
+            // Both are process-wide: they let go of this window when it has closed.
+            Action<string> problem = text => Dispatcher.UIThread.Post(() => _status.Text = text);
+            Action<string, string, string> sink = (kind, label, message) => Dispatcher.UIThread.Post(() => _schema.Text = message);
+            AppLog.Problem += problem;
+            SchemaStatus.Sink = sink;
+            Closed += (s, e) =>
+            {
+                AppLog.Problem -= problem;
+                if (ReferenceEquals(SchemaStatus.Sink, sink)) SchemaStatus.Sink = null;
+            };
             Closing += OnClosing;
-            Opened += (s, e) => _ = MovePasswordsAsync();
+            // The self-check changes nothing of the user's: passwords stay where they are.
+            var screenshot = Program.ScreenshotPath(args);
+            MovesPasswords = screenshot == null;
+            if (MovesPasswords) Opened += (s, e) => _ = MovePasswordsAsync();
 
             FillConnections();
-            var files = (args ?? Array.Empty<string>()).Where(a => !a.StartsWith("--", StringComparison.Ordinal) && File.Exists(a)).ToList();
-            if (files.Count == 0) NewTab();
-            foreach (var file in files) OpenFile(file);
+            foreach (var file in FilesToOpen(args)) OpenFile(file);
+            // None named, or none that could be read: there is always a query.
+            if (_tabs.Items.Count == 0) NewTab();
             if (state.LoadWarning != null) _status.Text = state.LoadWarning;
 
-            var shot = Array.IndexOf(args ?? Array.Empty<string>(), "--screenshot");
-            if (shot >= 0 && shot + 1 < args.Length) Opened += async (s, e) => await SelfCheck.RunAsync(this, args[shot + 1]);
+            if (screenshot != null) Opened += async (s, e) => await SelfCheck.RunAsync(this, screenshot);
         }
 
+        /// <summary>
+        /// The files the command line names that exist. Not what "--screenshot" writes: a second self-check with
+        /// the same name would open the first one's picture and report as scripts.
+        /// </summary>
+        internal static List<string> FilesToOpen(string[] args)
+        {
+            var screenshot = Program.ScreenshotPath(args);
+            return (args ?? Array.Empty<string>())
+                .Where(a => !a.StartsWith("--", StringComparison.Ordinal) && File.Exists(a))
+                .Where(a => screenshot == null || !(AppState.SamePath(a, screenshot) || AppState.SamePath(a, screenshot + ".txt")))
+                .ToList();
+        }
+
+        /// <summary>False for the self-check ("--screenshot"), which leaves the connections file as it is.</summary>
+        internal bool MovesPasswords { get; }
+
+        internal AppState State => _state;
         internal QueryTab Active => (_tabs.SelectedItem as TabItem)?.Content as QueryTab;
-        private IEnumerable<QueryTab> Tabs => _tabs.Items.OfType<TabItem>().Select(t => t.Content).OfType<QueryTab>();
+        internal IEnumerable<QueryTab> Tabs => _tabs.Items.OfType<TabItem>().Select(t => t.Content).OfType<QueryTab>();
 
         /// <summary>Asks before unsaved queries are lost; closing a single tab asks the same.</summary>
         private async void OnClosing(object sender, WindowClosingEventArgs e)
@@ -217,11 +254,11 @@ namespace SqlSense.App.Views
         internal void ShowObjects(bool show)
         {
             // Hidden and shown again, it comes back as wide as it was dragged.
-            if (!show && _objects.IsVisible && _body.ColumnDefinitions[0].ActualWidth > 0) _objectsWidth = _body.ColumnDefinitions[0].ActualWidth;
+            KeepDraggedWidth();
             _objects.IsVisible = show;
             _objectsToggle.IsChecked = show;
             _body.Children[1].IsVisible = show;
-            _body.ColumnDefinitions[0].Width = show ? new GridLength(Math.Min(_objectsWidth, MaxObjectsWidth(Width))) : new GridLength(0);
+            FitObjects();
             if (show) _objects.Refresh();
         }
 
@@ -257,15 +294,66 @@ namespace SqlSense.App.Views
                 ? script
                 : "USE " + CompletionEngine.Quote(database) + "\nGO\n" + script;
 
-        /// <summary>Opens a script as a new query on the connection and database of the one in front.</summary>
-        private QueryTab OpenScript(string text)
+        /// <summary>What the object list was last filled for.</summary>
+        private ScriptOrigin _listOrigin;
+
+        /// <summary>
+        /// The origin is still there to open a script on: its query is open and on the very connection it was on
+        /// when the script was asked for (the same object, not the same name: a name can be pointed elsewhere).
+        /// </summary>
+        private bool IsLive(ScriptOrigin origin) =>
+            origin != null && ItemOf(origin.Tab) != null && ReferenceEquals(origin.Tab.Connection, origin.Connection);
+
+        /// <summary>A script made for a query as it is now.</summary>
+        internal QueryTab OpenScript(string text, QueryTab origin) => OpenScript(text, origin == null ? null : new ScriptOrigin(origin));
+
+        /// <summary>
+        /// Opens a script as a new query on the connection of <paramref name="origin"/>, the query it was made for,
+        /// whichever query is in front by now; in that query itself when it is still empty. The new query gets the
+        /// origin's connection itself, not whatever its name stands for today. <paramref name="database"/> is the
+        /// database the script is for (null: the one the origin was in): when the query it lands in is in another,
+        /// the script starts with a USE. Without a live origin (closed meanwhile, or moved to another connection)
+        /// the script opens with no connection, says so, and names its database: it must never run somewhere it
+        /// was not made for.
+        /// </summary>
+        internal QueryTab OpenScript(string text, ScriptOrigin origin, string database = null)
         {
-            var current = Active;
-            var tab = current != null && current.FilePath == null && current.Editor.Text.Length == 0 ? current : NewTab();
+            database = database ?? origin?.Database;
+            QueryTab tab;
+            if (!IsLive(origin))
+            {
+                tab = AddTab(null, null, null);
+                text = InDatabase(text, database, null);
+                _status.Text = NoConnectionForScript;
+            }
+            else
+            {
+                var source = origin.Tab;
+                text = InDatabase(text, database, source);
+                if (source.FilePath == null && source.Editor.Text.Length == 0)
+                {
+                    tab = source;
+                    Select(source);
+                }
+                else tab = AddTab(source.ConnectionName, source.Connection, source.Database);
+            }
             tab.Editor.Text = text;
             tab.Editor.CaretOffset = 0;
             return tab;
         }
+
+        internal const string NoConnectionForScript = "Opened without a connection: the query this script was made for is closed or on another connection now.";
+
+        /// <summary>Brings a query to the front.</summary>
+        internal void Select(QueryTab tab)
+        {
+            if (ItemOf(tab) is TabItem item) _tabs.SelectedItem = item;
+        }
+
+        /// <summary>What the status bar says.</summary>
+        internal string StatusText => _status.Text;
+
+        private TabItem ItemOf(QueryTab tab) => _tabs.Items.OfType<TabItem>().FirstOrDefault(t => ReferenceEquals(t.Content, tab));
 
         /// <summary>
         /// A module's definition as the script to open: as it is stored (CREATE), or turned into ALTER. Null when
@@ -278,11 +366,17 @@ namespace SqlSense.App.Views
         }
 
         /// <summary>The definition of a procedure, function, view or trigger as an ALTER or CREATE script in a new query.</summary>
-        private async Task ScriptObjectAsync(DbObject obj, bool alter = true)
+        internal async Task ScriptObjectAsync(DbObject obj, bool alter = true)
         {
-            var tab = Active;
-            if (tab == null) return;
             var name = obj.QualifiedName;
+            // The query the list was filled for, which is where the object is: not whichever is in front now.
+            var origin = _listOrigin;
+            if (!IsLive(origin))
+            {
+                _status.Text = $"{name} was not scripted: the query this list is for is closed or on another connection now.";
+                return;
+            }
+            var tab = origin.Tab;
             // The database the list shows, which is where the object was picked: the caret may have moved since.
             var database = _objects.Database;
             _status.Text = $"Scripting {name}…";
@@ -294,8 +388,11 @@ namespace SqlSense.App.Views
                     _status.Text = $"{name} has no readable definition (CLR, encrypted, or no VIEW DEFINITION permission).";
                     return;
                 }
-                OpenScript(InDatabase(script, database, tab));
-                _status.Text = $"Scripted {name} as {(alter ? "ALTER" : "CREATE")}.";
+                // The definition took a while: the query it was asked from may be closed or on another connection by
+                // now, and the one in front is not where this script belongs.
+                var live = IsLive(origin);
+                OpenScript(script, origin, database);
+                _status.Text = $"Scripted {name} as {(alter ? "ALTER" : "CREATE")}." + (live ? "" : " " + NoConnectionForScript);
             }
             catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException || ex is InvalidOperationException)
             {
@@ -351,7 +448,18 @@ namespace SqlSense.App.Views
 
         // ------------------------------------------------------------------ tabs
 
+        /// <summary>A new query on the connection and database of the one in front (the start connection when that has none).</summary>
         internal QueryTab NewTab()
+        {
+            var current = Active;
+            return AddTab(current?.ConnectionName ?? _state.StartConnectionName, null, current?.ConnectionName != null ? current.Database : null);
+        }
+
+        /// <summary>
+        /// A new query, in front, on the saved connection of this name (null: none), or on
+        /// <paramref name="resolved"/> under that name when given, and in this database (null: the connection's own).
+        /// </summary>
+        private QueryTab AddTab(string connection, SsmsConnectionInfo resolved, string database)
         {
             var tab = new QueryTab(_state, "Query " + ++_untitled);
             var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -386,7 +494,7 @@ namespace SqlSense.App.Views
             }
             tab.Changed += Refresh;
             tab.Status += text => _status.Text = text;
-            tab.OpenScript += text => OpenScript(text);
+            tab.OpenScript += (set, text) => _ = OpenResultScriptAsync(tab, set, text);
             tab.SelectionSummary += text =>
             {
                 if (ReferenceEquals(Active, tab)) _selection.Text = text;
@@ -398,34 +506,57 @@ namespace SqlSense.App.Views
             };
             Refresh();
 
-            // A new query starts on the connection and database of the one in front.
-            var current = Active;
             _tabs.Items.Add(item);
             _tabs.SelectedItem = item;
-            var name = current?.ConnectionName ?? _closedConnection ?? _state.StartConnectionName;
-            if (name != null)
-            {
-                tab.UseConnection(name);
-                if (current?.ConnectionName == name) tab.UseDatabase(current.Database);
-            }
+            if (resolved != null) tab.UseConnection(connection, resolved);
+            else if (connection != null) tab.UseConnection(connection);
+            tab.UseDatabase(database);
             SyncToolbar();
             _ = FillDatabasesAsync(tab);
             Dispatcher.UIThread.Post(() => tab.Editor.Focus(), DispatcherPriority.Background);
             return tab;
         }
 
+        /// <summary>
+        /// What a script made from a result is for: the connection its rows came from and the database that was in
+        /// when they were read. A result no run produced counts as the query's own, as it is now.
+        /// </summary>
+        internal static ScriptOrigin ResultOrigin(QueryTab tab, ResultSet set) =>
+            set?.Connection != null ? new ScriptOrigin(tab, set.Connection, set.Database) : new ScriptOrigin(tab);
+
+        /// <summary>Opens a script being made from a result of <paramref name="tab"/> once it is written.</summary>
+        private async Task OpenResultScriptAsync(QueryTab tab, ResultSet set, Task<string> text)
+        {
+            // Settled before the wait: by the time the text is there, the query may have run something else,
+            // somewhere else.
+            var origin = ResultOrigin(tab, set);
+            try
+            {
+                OpenScript(await text, origin);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("INSERT script", ex);
+                _status.Text = "INSERT script failed: " + ex.Message;
+            }
+        }
+
+        /// <summary>Closes a query, as its × does.</summary>
+        internal Task CloseAsync(QueryTab tab) => ItemOf(tab) is TabItem item ? CloseTabAsync(item) : Task.CompletedTask;
+
         private async Task CloseTabAsync(TabItem item)
         {
             var tab = (QueryTab)item.Content;
             if (tab.IsModified && tab.Editor.Text.Trim().Length > 0 && !await Dialogs.ConfirmAsync(this, $"Close {tab.Title} without saving?", "Close")) return;
-            // When it was the last one, the query that takes its place stays on its connection.
-            _closedConnection = tab.ConnectionName;
             tab.Dispose();
             _tabs.Items.Remove(item);
-            if (_tabs.Items.Count == 0) NewTab();
+            if (_tabs.Items.Count > 0) return;
+            // It was the last one: the query that takes its place stays on its connection, if that is still a saved one.
+            var name = tab.ConnectionName == null ? null : _state.ConnectionNames.FirstOrDefault(n => string.Equals(n, tab.ConnectionName, StringComparison.OrdinalIgnoreCase));
+            AddTab(name ?? _state.StartConnectionName, null, null);
         }
 
-        private void OpenFile(string path)
+        internal void OpenFile(string path)
         {
             try
             {
@@ -437,13 +568,18 @@ namespace SqlSense.App.Views
                     _tabs.SelectedItem = existing;
                     return;
                 }
+                // Read before a tab is made for it: a file that can't be read leaves no empty tab behind.
+                var text = SqlSense.Data.Connections.TextFile.Read(path, out var encoding);
                 var tab = Active != null && Active.FilePath == null && Active.Editor.Text.Length == 0 ? Active : NewTab();
-                tab.Load(path);
+                tab.Load(path, text, encoding);
                 RememberFile(path);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 _status.Text = "Can't open " + path + ": " + ex.Message;
+                // Gone (the recent files still listed it): not offered again. A directory that is not there may be
+                // a drive that is not mounted today: that file stays on the list.
+                if (ex is FileNotFoundException) ForgetFile(path);
             }
         }
 
@@ -562,7 +698,14 @@ namespace SqlSense.App.Views
         {
             var dialog = new ConnectionDialog(_state);
             await dialog.ShowDialog(this);
+            await ConnectionsChangedAsync(dialog.SavedName);
+        }
+
+        /// <summary>After the Connections dialog: <paramref name="savedName"/> is the connection saved in it, if one was.</summary>
+        internal async Task ConnectionsChangedAsync(string savedName)
+        {
             FillConnections();
+            var moved = new List<string>();
             foreach (var tab in Tabs)
             {
                 // A changed or removed connection takes effect in the tabs that use it.
@@ -577,15 +720,20 @@ namespace SqlSense.App.Views
                     // Only when the connection itself changed: an untouched one keeps its session (temp tables, SET
                     // options) and the database the tab is in.
                     var database = tab.Database;
+                    // A query with something in it that is on another server from now on: worth a word.
+                    if (tab.Connection != null && tab.Editor.Text.Trim().Length > 0 && !string.Equals(tab.Connection.Server, saved.Server, StringComparison.OrdinalIgnoreCase))
+                        moved.Add($"{tab.Title} is now on {saved.Server}");
                     tab.UseConnection(tab.ConnectionName);
                     tab.UseDatabase(database);
                     _ = FillDatabasesAsync(tab);
                 }
             }
+            // A query without a connection takes the one just saved in the dialog. Nothing saved, nothing attached:
+            // a script opened without a connection on purpose must not land on the default one this way.
             var active = Active;
-            if (active != null && active.ConnectionName == null && (dialog.SavedName ?? _state.DefaultConnectionName) != null)
-                active.UseConnection(dialog.SavedName ?? _state.DefaultConnectionName);
+            if (active != null && active.ConnectionName == null && savedName != null) active.UseConnection(savedName);
             SyncToolbar();
+            if (moved.Count > 0) _status.Text = string.Join("; ", moved) + ": its connection was changed.";
             if (active != null) await FillDatabasesAsync(active);
         }
 
@@ -601,8 +749,9 @@ namespace SqlSense.App.Views
 
         private void OnKey(object sender, KeyEventArgs e)
         {
-            var ctrl = e.KeyModifiers == KeyModifiers.Control;
-            var ctrlShift = e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift);
+            // Ctrl, or Cmd on macOS.
+            var ctrl = e.KeyModifiers == Ui.CommandModifier;
+            var ctrlShift = e.KeyModifiers == (Ui.CommandModifier | KeyModifiers.Shift);
             if (e.Key == Key.F5 || (ctrl && e.Key == Key.E)) _ = RunAsync();
             else if ((e.Key == Key.Pause || e.Key == Key.Cancel) && e.KeyModifiers == KeyModifiers.Alt) Active?.Cancel();
             else if (ctrlShift && e.Key == Key.F) Active?.Editor.Format();
@@ -624,6 +773,28 @@ namespace SqlSense.App.Views
             else return;
             e.Handled = true;
         }
+    }
+
+    /// <summary>
+    /// What a script is made for: a query, the connection it was on when the script was asked for and the database
+    /// it was in. The connection is compared by identity when the script arrives.
+    /// </summary>
+    internal sealed class ScriptOrigin
+    {
+        public ScriptOrigin(QueryTab tab) : this(tab, tab.Connection, tab.Database)
+        {
+        }
+
+        public ScriptOrigin(QueryTab tab, SsmsConnectionInfo connection, string database)
+        {
+            Tab = tab;
+            Connection = connection;
+            Database = database;
+        }
+
+        public QueryTab Tab { get; }
+        public SsmsConnectionInfo Connection { get; }
+        public string Database { get; }
     }
 
     internal static class Dialogs

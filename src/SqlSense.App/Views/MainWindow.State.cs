@@ -20,11 +20,21 @@ namespace SqlSense.App.Views
         private const double DefaultWidth = 1180, DefaultHeight = 760, DefaultObjectsWidth = 260;
 
         private double _objectsWidth = DefaultObjectsWidth;
-        private string _closedConnection;
         private ColorMenu _colorMenu;
 
-        /// <summary>The last few places and sizes the window had while it was an ordinary window, the latest last.</summary>
+        /// <summary>
+        /// The last few places and sizes the window had while it was an ordinary window, the latest last. Only what
+        /// was seen once the window was open: before that the platform reports sizes of its own, and a session that
+        /// sees none (maximized throughout) keeps the place and size it started with.
+        /// </summary>
         private readonly List<(PixelPoint Position, Size Size)> _normal = new List<(PixelPoint, Size)>();
+        private bool _opened;
+
+        /// <summary>The state the window was last shown in: what it goes back to from minimized.</summary>
+        private WindowState _shownState;
+
+        /// <summary>What the list's column was last set to here; anything else in it is the user's dragging.</summary>
+        private double _objectsSet = double.NaN;
 
         internal int TabCount => _tabs.Items.Count;
         internal double ObjectsWidth => _body.ColumnDefinitions[0].Width.Value;
@@ -41,8 +51,20 @@ namespace SqlSense.App.Views
             {
                 TrackNormal();
                 // The list never takes more than its share of a window made narrower.
-                var column = _body.ColumnDefinitions[0];
-                if (ObjectsVisible && column.ActualWidth > MaxObjectsWidth(e.ClientSize.Width)) column.Width = new GridLength(MaxObjectsWidth(e.ClientSize.Width));
+                if (!_opened || !ObjectsVisible) return;
+                KeepDraggedWidth();
+                if (_body.ColumnDefinitions[0].ActualWidth > MaxObjectsWidth(e.ClientSize.Width)) SetObjectsColumn(MaxObjectsWidth(e.ClientSize.Width));
+            };
+            PropertyChanged += (s, e) =>
+            {
+                if (e.Property == WindowStateProperty && WindowState != WindowState.Minimized) _shownState = WindowState;
+            };
+            Opened += (s, e) =>
+            {
+                _opened = true;
+                TrackNormal();
+                // Now the window has the width it really opened with (maximized, that is not the remembered one).
+                FitObjects();
             };
 
             var ui = _state.Ui;
@@ -59,29 +81,98 @@ namespace SqlSense.App.Views
                 }
             }
             if (ui.Maximized) WindowState = WindowState.Maximized;
+            _shownState = WindowState;
         }
+
+        /// <summary>
+        /// The list as wide as it is remembered, within its share of the window: of the window as it is once open,
+        /// and before that of the size it will open with, when that is known (an ordinary window).
+        /// </summary>
+        private void FitObjects()
+        {
+            // Shown, it can't be dragged shut: a list no one can see, with its button pressed, helps nobody.
+            _body.ColumnDefinitions[0].MinWidth = ObjectsVisible ? MinObjectsWidth : 0;
+            var width = Math.Max(_objectsWidth, MinObjectsWidth);
+            if (!ObjectsVisible) SetObjectsColumn(0);
+            else if (_opened) SetObjectsColumn(Math.Min(width, MaxObjectsWidth(ClientSize.Width)));
+            else SetObjectsColumn(WindowState == WindowState.Normal ? Math.Min(width, MaxObjectsWidth(Width)) : width);
+        }
+
+        /// <summary>The narrowest the list is shown or remembered (as <see cref="UiState.ObjectsWidth"/>).</summary>
+        private const double MinObjectsWidth = 120;
+
+        private void SetObjectsColumn(double width)
+        {
+            _objectsSet = width;
+            _body.ColumnDefinitions[0].Width = new GridLength(width);
+        }
+
+        /// <summary>
+        /// The width to come back to is the one the splitter was last dragged to. A width the window forced on the
+        /// list (never more than half of it) is not remembered in its place.
+        /// </summary>
+        private void KeepDraggedWidth()
+        {
+            var column = _body.ColumnDefinitions[0];
+            if (!ObjectsVisible || double.IsNaN(_objectsSet) || !column.Width.IsAbsolute || Math.Abs(column.Width.Value - _objectsSet) < 0.5) return;
+            _objectsWidth = Math.Max(MinObjectsWidth, column.ActualWidth > 0 ? column.ActualWidth : column.Width.Value);
+            _objectsSet = column.Width.Value;
+        }
+
+        /// <summary>For tests: the column as the splitter leaves it when it is dragged.</summary>
+        internal void DragObjectsTo(double width) => _body.ColumnDefinitions[0].Width = new GridLength(width);
 
         /// <summary>At most half the window, and never narrower than it can be read.</summary>
         private static double MaxObjectsWidth(double window) =>
-            double.IsNaN(window) || window <= 0 ? DefaultObjectsWidth : Math.Max(120, window / 2);
+            double.IsNaN(window) || window <= 0 ? DefaultObjectsWidth : Math.Max(MinObjectsWidth, window / 2);
 
+        /// <summary>
+        /// Notes where the window is, to be kept once it proves to be an ordinary window's place: some platforms
+        /// report the place or size of the state they are changing to while they still report the old state
+        /// (Windows: a minimized window "at" -32000, a maximized one's corner with the ordinary size). So the place
+        /// is read when the dispatcher next comes round, and kept only if the window is an ordinary one then.
+        /// </summary>
         private void TrackNormal()
         {
-            if (WindowState != WindowState.Normal) return;
+            if (!_opened || WindowState != WindowState.Normal || _confirming) return;
+            _confirming = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(ConfirmNormal, Avalonia.Threading.DispatcherPriority.Background);
+        }
+
+        private bool _confirming;
+
+        private void ConfirmNormal()
+        {
+            _confirming = false;
             var now = (Position, ClientSize);
+            if (!IsOrdinaryPlace(now, WindowState)) return;
             if (_normal.Count > 0 && _normal[_normal.Count - 1].Equals(now)) return;
             _normal.Add(now);
             if (_normal.Count > 8) _normal.RemoveAt(0);
         }
 
         /// <summary>
-        /// Where the window was as an ordinary window. While it is maximized, a size equal to the one it has now is
-        /// not that: some platforms report the new size before they report the new state.
+        /// Whether where the window is now is an ordinary window's place, to remember: the window is an ordinary
+        /// one, and it is somewhere on a screen (not where a platform parks a minimized window) with a size.
         /// </summary>
-        internal static (PixelPoint Position, Size Size)? NormalBounds(IReadOnlyList<(PixelPoint Position, Size Size)> seen, bool normal, Size now)
+        internal static bool IsOrdinaryPlace((PixelPoint Position, Size Size) place, WindowState state) =>
+            state == WindowState.Normal && place.Position.X > -30000 && place.Position.Y > -30000
+            && place.Size.Width > 0 && place.Size.Height > 0;
+
+        /// <summary>The state a window comes back in: for a minimized one, the state it was minimized from.</summary>
+        internal static WindowState ComesBackAs(WindowState now, WindowState shown) => now == WindowState.Minimized ? shown : now;
+
+        /// <summary>
+        /// Where the window was as an ordinary window; null when it was not seen as one. <paramref name="state"/> is
+        /// the state it comes back in (<see cref="ComesBackAs"/>). While that is maximized or full screen, a size
+        /// equal to the one it has now is not the ordinary one: some platforms report the new size before they
+        /// report the new state. An ordinary window, minimized or not, was last where it was last seen.
+        /// </summary>
+        internal static (PixelPoint Position, Size Size)? NormalBounds(IReadOnlyList<(PixelPoint Position, Size Size)> seen, WindowState state, Size now)
         {
+            var filter = state == WindowState.Maximized || state == WindowState.FullScreen;
             for (var i = seen.Count - 1; i >= 0; i--)
-                if (normal || seen[i].Size != now) return seen[i];
+                if (!filter || seen[i].Size != now) return seen[i];
             return null;
         }
 
@@ -113,11 +204,13 @@ namespace SqlSense.App.Views
             try
             {
                 var ui = _state.Ui;
-                var normal = WindowState == WindowState.Normal;
-                if (normal) TrackNormal();
-                ui.Maximized = WindowState == WindowState.Maximized;
+                // Where it is as it closes needs no waiting to be believed: the state is settled.
+                ConfirmNormal();
+                // Closed while minimized: it comes back as it was before that.
+                var state = ComesBackAs(WindowState, _shownState);
+                ui.Maximized = state == WindowState.Maximized;
                 // Maximized for the whole session: the size remembered at start is still the one to come back to.
-                if (NormalBounds(_normal, normal, ClientSize) is (PixelPoint position, Size size))
+                if (NormalBounds(_normal, state, ClientSize) is (PixelPoint position, Size size))
                 {
                     ui.X = position.X;
                     ui.Y = position.Y;
@@ -125,7 +218,8 @@ namespace SqlSense.App.Views
                     ui.Height = size.Height;
                 }
                 ui.ObjectsShown = ObjectsVisible;
-                ui.ObjectsWidth = ObjectsVisible && _body.ColumnDefinitions[0].ActualWidth > 0 ? _body.ColumnDefinitions[0].ActualWidth : _objectsWidth;
+                KeepDraggedWidth();
+                ui.ObjectsWidth = _objectsWidth;
                 var active = Active;
                 active?.RememberSplit();
                 if (active?.ConnectionName != null) ui.LastConnection = active.ConnectionName;
@@ -217,6 +311,12 @@ namespace SqlSense.App.Views
         {
             if (_state.IsAppFile(path)) return;
             _state.Ui.AddRecent(path);
+            _recentFound = null;
+        }
+
+        private void ForgetFile(string path)
+        {
+            _state.Ui.RemoveRecent(path);
             _recentFound = null;
         }
 
@@ -383,6 +483,7 @@ namespace SqlSense.App.Views
             try
             {
                 if (remove && database == null) _state.ClearServerColor(server);
+                else if (remove) _state.UseServerColor(server, database);
                 else _state.SetColor(server, database, argb, remove);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)

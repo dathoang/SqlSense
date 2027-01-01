@@ -16,9 +16,12 @@ namespace SqlSense.App
             AppLog.WatchUiThread();
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                // The self-check looks the same on every run and leaves no trace: with the files named, the state
-                // of the user's own sessions is neither read nor written.
-                var selfCheck = Array.IndexOf(desktop.Args ?? Array.Empty<string>(), "--screenshot") >= 0;
+                // The self-check looks the same on every run: with the files named, the state of the user's own
+                // sessions (window, recent files) is neither read nor written, and passwords are not moved to the
+                // keyring. What it does leave: the picture and its report, lines in the log, and (unless
+                // SQLSENSE_SELFCHECK_KEYRING=skip) a keyring entry stored and removed again. Program.Main has
+                // already refused a "--screenshot" without a file.
+                var selfCheck = Program.ScreenshotPath(desktop.Args) != null;
                 var state = selfCheck ? AppState.Load(ConnectionStore.DefaultPath, AppState.DefaultSettingsPath) : AppState.Load();
                 desktop.MainWindow = new MainWindow(state, desktop.Args);
             }

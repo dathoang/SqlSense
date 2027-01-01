@@ -386,7 +386,8 @@ namespace SqlSense.App.Editor
 
         /// <summary>
         /// Reads a module's definition (the object, and the offset in the script it is asked for); null when it has
-        /// none to read. Set by the host; it must not block.
+        /// none to read. Set by the host; it must not block. A host that finds the answer no longer belongs in this
+        /// script (its connection or database changed meanwhile) says so itself and cancels the task.
         /// </summary>
         public Func<DbObject, int, Task<string>> LoadDefinition { get; set; }
 
@@ -409,6 +410,11 @@ namespace SqlSense.App.Editor
             try
             {
                 definition = await load(request.Object, start);
+            }
+            catch (OperationCanceledException)
+            {
+                // Dropped by the host, which has said why.
+                return;
             }
             catch (Exception ex)
             {

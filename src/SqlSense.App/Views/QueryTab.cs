@@ -31,7 +31,7 @@ namespace SqlSense.App.Views
             Editor.TextChanged += (s, e) => Changed?.Invoke();
             Editor.LoadDefinition = LoadDefinitionAsync;
             _results.Status += text => Status?.Invoke(text);
-            _results.OpenScript += text => OpenScript?.Invoke(text);
+            _results.OpenScript += (set, text) => OpenScript?.Invoke(set, text);
             _results.SelectionSummaryChanged += text => SelectionSummary?.Invoke(text);
 
             Ui.Paint(this, BackgroundProperty, Ui.Surface);
@@ -67,8 +67,8 @@ namespace SqlSense.App.Views
         /// <summary>Has the tab's header redrawn (its connection's colour changed).</summary>
         public void RaiseChanged() => Changed?.Invoke();
 
-        /// <summary>A script to open as a new query (an INSERT script made from the results).</summary>
-        public event Action<string> OpenScript;
+        /// <summary>A script to open as a new query, being made from one of the results (an INSERT script): see <see cref="ResultsView.OpenScript"/>.</summary>
+        public event Action<ResultSet, Task<string>> OpenScript;
 
         /// <summary>"N rows selected" for the result in front, or empty: shown apart from <see cref="Status"/>.</summary>
         public event Action<string> SelectionSummary;
@@ -79,6 +79,20 @@ namespace SqlSense.App.Views
             ConnectionName = name;
             Databases = new System.Collections.Generic.List<string>();
             _session.Use(_state.Resolve(name));
+            Preload();
+            Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// On a connection already resolved, under its saved name: a query opened for another one goes where that
+        /// one is, whatever the name stands for by now.
+        /// </summary>
+        public void UseConnection(string name, SsmsConnectionInfo connection)
+        {
+            if (IsRunning) return;
+            ConnectionName = name;
+            Databases = new System.Collections.Generic.List<string>();
+            _session.Use(connection);
             Preload();
             Changed?.Invoke();
         }
@@ -96,6 +110,7 @@ namespace SqlSense.App.Views
         /// <summary>Metadata for suggestions at a position: what is cached now. A miss starts a background load.</summary>
         private DatabaseSchema SchemaAt(int offset)
         {
+            if (SchemaSource != null) return SchemaSource();
             var info = _session.Info;
             if (info == null || info.Unsupported != null) return null;
             return SchemaService.Get(info, ScriptText.DatabaseFromUse(Editor.Text, offset) ?? _session.Database);
@@ -108,12 +123,28 @@ namespace SqlSense.App.Views
         /// The definition of a module (procedure, function, view, trigger) in the database the script is in at
         /// <paramref name="offset"/>; null when there is none to read. Everything that can wait runs in the background.
         /// </summary>
-        public Task<string> LoadDefinitionAsync(DbObject obj, int offset) =>
-            LoadDefinitionAsync(obj, ScriptText.DatabaseFromUse(Editor.Text, Math.Min(offset, Editor.Text.Length)));
+        /// <exception cref="OperationCanceledException">
+        /// The query moved to another connection or database while the definition was read: it belongs to where the
+        /// query was, not to where it is, so it is dropped (and <see cref="Status"/> says so).
+        /// </exception>
+        public async Task<string> LoadDefinitionAsync(DbObject obj, int offset)
+        {
+            var connection = _session.Info;
+            var database = DatabaseAt(offset);
+            var definition = await LoadDefinitionAsync(obj, ScriptText.DatabaseFromUse(Editor.Text, Math.Min(offset, Editor.Text.Length)));
+            if (ReferenceEquals(_session.Info, connection) && string.Equals(DatabaseAt(offset), database, StringComparison.OrdinalIgnoreCase)) return definition;
+            Status?.Invoke($"The connection or database changed while {obj.QualifiedName} was loading; its definition was not inserted.");
+            throw new OperationCanceledException();
+        }
+
+        /// <summary>The database the script is in at a position: the last USE before it, else the query's own.</summary>
+        private string DatabaseAt(int offset) =>
+            ScriptText.DatabaseFromUse(Editor.Text, Math.Min(Math.Max(offset, 0), Editor.Text.Length)) ?? _session.Database ?? "";
 
         /// <summary>The definition of a module in <paramref name="database"/> (null: the tab's own).</summary>
         public Task<string> LoadDefinitionAsync(DbObject obj, string database)
         {
+            if (DefinitionSource != null) return DefinitionSource(obj, database);
             var info = _session.Info;
             database = database ?? _session.Database;
             if (info == null || info.Unsupported != null) return Task.FromResult<string>(null);
@@ -123,6 +154,12 @@ namespace SqlSense.App.Views
                 return connectionString == null ? null : SchemaLoader.LoadDefinition(connectionString, obj.Schema, obj.Name);
             });
         }
+
+        /// <summary>For tests: stands in for the metadata of the server.</summary>
+        internal Func<DatabaseSchema> SchemaSource { get; set; }
+
+        /// <summary>For tests: stands in for the server when a definition is asked for.</summary>
+        internal Func<DbObject, string, Task<string>> DefinitionSource { get; set; }
 
         private void Preload()
         {
@@ -134,8 +171,15 @@ namespace SqlSense.App.Views
 
         public void Load(string path)
         {
+            var text = SqlSense.Data.Connections.TextFile.Read(path, out var encoding);
+            Load(path, text, encoding);
+        }
+
+        /// <summary>Shows a file already read: its text, and the encoding it was in.</summary>
+        public void Load(string path, string text, System.Text.Encoding encoding)
+        {
             // In the file's own encoding, which Save keeps: a script isn't re-encoded by being opened here.
-            var text = SqlSense.Data.Connections.TextFile.Read(path, out _encoding);
+            _encoding = encoding;
             Editor.Text = text;
             _savedText = Editor.Text;
             FilePath = path;
