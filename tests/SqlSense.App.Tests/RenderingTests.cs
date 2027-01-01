@@ -21,5 +21,21 @@ namespace SqlSense.App.Tests
             Assert.Null(Program.X11Rendering(""));
             Assert.Null(Program.X11Rendering("fast"));
         }
+
+        [Theory]
+        [InlineData("4000", 4000)]
+        [InlineData("99999999999", 600000)]
+        [InlineData("700000", 600000)]
+        [InlineData("0", 0)]
+        [InlineData("-1", 0)]
+        [InlineData("-5", 0)]
+        [InlineData(" 5", 0)]
+        [InlineData("1e3", 0)]
+        [InlineData("", 0)]
+        [InlineData(null, 0)]
+        public void The_self_check_hold_is_a_positive_capped_number_or_nothing(string text, int expected)
+        {
+            Assert.Equal(expected, SqlSense.App.Views.SelfCheck.HoldMilliseconds(text));
+        }
     }
 }

@@ -97,10 +97,27 @@ namespace SqlSense.App.Views
             {
                 report = "FAILED: " + ex;
             }
-            File.WriteAllText(path + ".txt", report + "\n");
-            // SQLSENSE_SELFCHECK_HOLD: milliseconds to stay open afterwards, to look at the process from outside.
-            if (int.TryParse(Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_HOLD"), out var hold)) await Task.Delay(hold);
-            Dispatcher.UIThread.Post(window.CloseWithoutAsking);
+            // Whatever writing the report or the wait does, the window closes: a script is waiting for the process.
+            try
+            {
+                File.WriteAllText(path + ".txt", report + "\n");
+                // SQLSENSE_SELFCHECK_HOLD: milliseconds (ten minutes at most) to stay open afterwards, to look at the
+                // process from outside.
+                var hold = HoldMilliseconds(Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_HOLD"));
+                if (hold > 0) await Task.Delay(hold);
+            }
+            finally
+            {
+                Dispatcher.UIThread.Post(window.CloseWithoutAsking);
+            }
+        }
+
+        /// <summary>Digits only, above zero, ten minutes at most; anything else is no wait (0).</summary>
+        internal static int HoldMilliseconds(string text)
+        {
+            const int most = 10 * 60 * 1000;
+            if (!long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) || value <= 0) return 0;
+            return (int)Math.Min(value, most);
         }
     }
 }
