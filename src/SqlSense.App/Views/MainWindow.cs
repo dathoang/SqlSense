@@ -122,6 +122,7 @@ namespace SqlSense.App.Views
             };
             _objects.OpenScript += text => OpenScript(InDatabase(text, _objects.Database, Active));
             _objects.ScriptObject += obj => _ = ScriptObjectAsync(obj);
+            _objects.ScriptObjectAsCreate += obj => _ = ScriptObjectAsync(obj, alter: false);
             var splitter = Ui.Splitter(true);
             Grid.SetColumn(splitter, 1);
             Grid.SetColumn(_tabs, 2);
@@ -266,8 +267,18 @@ namespace SqlSense.App.Views
             return tab;
         }
 
-        /// <summary>The definition of a procedure, function, view or trigger as an ALTER script in a new query.</summary>
-        private async Task ScriptObjectAsync(DbObject obj)
+        /// <summary>
+        /// A module's definition as the script to open: as it is stored (CREATE), or turned into ALTER. Null when
+        /// there is none, or when it doesn't start with CREATE and so can't be turned.
+        /// </summary>
+        internal static string ModuleText(string definition, bool alter)
+        {
+            var script = alter ? ModuleScript.Build(definition, "ALTER") : string.IsNullOrWhiteSpace(definition) ? null : definition.TrimEnd();
+            return script?.Replace("\r\n", "\n");
+        }
+
+        /// <summary>The definition of a procedure, function, view or trigger as an ALTER or CREATE script in a new query.</summary>
+        private async Task ScriptObjectAsync(DbObject obj, bool alter = true)
         {
             var tab = Active;
             if (tab == null) return;
@@ -277,14 +288,14 @@ namespace SqlSense.App.Views
             _status.Text = $"Scripting {name}…";
             try
             {
-                var script = ModuleScript.Build(await tab.LoadDefinitionAsync(obj, database), "ALTER");
+                var script = ModuleText(await tab.LoadDefinitionAsync(obj, database), alter);
                 if (script == null)
                 {
                     _status.Text = $"{name} has no readable definition (CLR, encrypted, or no VIEW DEFINITION permission).";
                     return;
                 }
-                OpenScript(InDatabase(script.Replace("\r\n", "\n"), database, tab));
-                _status.Text = $"Scripted {name} as ALTER.";
+                OpenScript(InDatabase(script, database, tab));
+                _status.Text = $"Scripted {name} as {(alter ? "ALTER" : "CREATE")}.";
             }
             catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException || ex is InvalidOperationException)
             {

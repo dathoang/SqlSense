@@ -1039,7 +1039,11 @@ namespace SqlSense.Core.Completion
             return dot >= 0 ? display.Substring(dot + 1) : display;
         }
 
-        /// <summary>Brackets a name when it is not a plain identifier.</summary>
+        /// <summary>
+        /// Brackets a name when it is not a plain identifier: other characters than a word's, or a word the lexer
+        /// reads as a keyword (User, Plan, File, Key …). The lexer decides, not the words completion offers: a name
+        /// left bare must be one the parser takes as a name.
+        /// </summary>
         public static string Quote(string name)
         {
             if (string.IsNullOrEmpty(name)) return name;
@@ -1049,11 +1053,57 @@ namespace SqlSense.Core.Completion
             return plain ? name : "[" + name.Replace("]", "]]") + "]";
         }
 
+        // The words completion offers as keywords, less those that are names to the parser wherever a name goes.
+        // The lexer reads some of the rest as identifiers too (INCLUDE, RETURNS …); they keep their brackets.
         private static readonly HashSet<string> Reserved = new HashSet<string>(SqlVocabulary.Keywords.Where(k =>
             k != "NOCOUNT" && k != "XACT_ABORT" && k != "APPLY" && k != "ROWS" && k != "TIES" && k != "OFFSET" && k != "NOLOCK"
             && k != "READONLY" && k != "OUTPUT" && k != "PARTITION" && k != "CATCH" && k != "TRY" && k != "CONTINUE" && k != "THROW"
             && k != "USING" && k != "TRAN" && k != "GO"), Ci);
 
-        private static bool IsReserved(string name) => Reserved.Contains(name);
+        /// <summary>
+        /// The words the lexer reads as keywords, asked of the lexer itself, once: completion quotes thousands of
+        /// names per list and lexing each would be felt. Every keyword token type is named after its word
+        /// (CurrentUser is CURRENT_USER), so the type names, with and without the underscores, are the candidates;
+        /// those that come back as keyword tokens are the set, together with the documented reserved words.
+        /// </summary>
+        private static readonly Lazy<HashSet<string>> LexerKeywords = new Lazy<HashSet<string>>(() =>
+        {
+            var candidates = new List<string>();
+            foreach (var type in Enum.GetNames(typeof(Microsoft.SqlServer.TransactSql.ScriptDom.TSqlTokenType)))
+            {
+                candidates.Add(type);
+                var split = new StringBuilder();
+                for (var i = 0; i < type.Length; i++)
+                {
+                    if (i > 0 && char.IsUpper(type[i]) && char.IsLower(type[i - 1])) split.Append('_');
+                    split.Append(type[i]);
+                }
+                if (split.Length != type.Length) candidates.Add(split.ToString());
+            }
+            var words = new HashSet<string>(DocumentedReservedWords.Split(' '), Ci) { "GO" };
+            foreach (var token in Lexing.SqlLexer.Tokenize(string.Join("\n ", candidates)))
+                if (token.Kind == Lexing.TokenKind.Keyword || token.Kind == Lexing.TokenKind.Go) words.Add(token.Text);
+            return words;
+        });
+
+        /// <summary>SQL Server's documented reserved keywords: a few of them this lexer reads as identifiers.</summary>
+        private const string DocumentedReservedWords =
+            "ADD ALL ALTER AND ANY AS ASC AUTHORIZATION BACKUP BEGIN BETWEEN BREAK BROWSE BULK BY CASCADE CASE CHECK " +
+            "CHECKPOINT CLOSE CLUSTERED COALESCE COLLATE COLUMN COMMIT COMPUTE CONSTRAINT CONTAINS CONTAINSTABLE CONTINUE " +
+            "CONVERT CREATE CROSS CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR DATABASE DBCC " +
+            "DEALLOCATE DECLARE DEFAULT DELETE DENY DESC DISK DISTINCT DISTRIBUTED DOUBLE DROP DUMP ELSE END ERRLVL ESCAPE " +
+            "EXCEPT EXEC EXECUTE EXISTS EXIT EXTERNAL FETCH FILE FILLFACTOR FOR FOREIGN FREETEXT FREETEXTTABLE FROM FULL " +
+            "FUNCTION GOTO GRANT GROUP HAVING HOLDLOCK IDENTITY IDENTITY_INSERT IDENTITYCOL IF IN INDEX INNER INSERT " +
+            "INTERSECT INTO IS JOIN KEY KILL LEFT LIKE LINENO LOAD MERGE NATIONAL NOCHECK NONCLUSTERED NOT NULL NULLIF OF " +
+            "OFF OFFSETS ON OPEN OPENDATASOURCE OPENQUERY OPENROWSET OPENXML OPTION OR ORDER OUTER OVER PERCENT PIVOT PLAN " +
+            "PRECISION PRIMARY PRINT PROC PROCEDURE PUBLIC RAISERROR READ READTEXT RECONFIGURE REFERENCES REPLICATION " +
+            "RESTORE RESTRICT RETURN REVERT REVOKE RIGHT ROLLBACK ROWCOUNT ROWGUIDCOL RULE SAVE SCHEMA SECURITYAUDIT SELECT " +
+            "SEMANTICKEYPHRASETABLE SEMANTICSIMILARITYDETAILSTABLE SEMANTICSIMILARITYTABLE SESSION_USER SET SETUSER " +
+            "SHUTDOWN SOME STATISTICS SYSTEM_USER TABLE TABLESAMPLE TEXTSIZE THEN TO TOP TRAN TRANSACTION TRIGGER TRUNCATE " +
+            "TRY_CONVERT TSEQUAL UNION UNIQUE UNPIVOT UPDATE UPDATETEXT USE USER VALUES VARYING VIEW WAITFOR WHEN WHERE " +
+            "WHILE WITH WITHIN WRITETEXT";
+
+        /// <summary>True for a keyword completion offers and for every word the lexer reads as a keyword.</summary>
+        private static bool IsReserved(string name) => Reserved.Contains(name) || LexerKeywords.Value.Contains(name);
     }
 }

@@ -35,6 +35,15 @@ namespace SqlSense.Core.Schema
         public bool IsComputed { get; }
         public int Ordinal { get; }
 
+        /// <summary>The schema of a user-defined type (alias, CLR or table type); null for a built-in type or when not known.</summary>
+        public string TypeSchema { get; set; }
+
+        /// <summary>GENERATED ALWAYS (a temporal period or ledger column): the server writes it.</summary>
+        public bool IsGeneratedAlways { get; set; }
+
+        /// <summary>HIDDEN: not part of SELECT * or of an INSERT without a column list.</summary>
+        public bool IsHidden { get; set; }
+
         public string Describe() => $"{Name} ({DataType}, {(Nullable ? "null" : "not null")}{(IsIdentity ? ", identity" : "")})";
     }
 
@@ -54,6 +63,9 @@ namespace SqlSense.Core.Schema
         public bool IsOutput { get; }
         public bool HasDefault { get; }
         public int Ordinal { get; }
+
+        /// <summary>The schema of a user-defined type (alias, CLR or table type); null for a built-in type or when not known.</summary>
+        public string TypeSchema { get; set; }
     }
 
     public sealed class DbIndex

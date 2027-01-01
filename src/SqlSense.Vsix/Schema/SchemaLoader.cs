@@ -14,7 +14,7 @@ namespace SqlSense.Schema
     /// <summary>Reads one database's metadata: objects in one round trip, then database and server principals.</summary>
     internal static class SchemaLoader
     {
-        private const string Query = @"
+        internal const string Query = @"
 SET NOCOUNT ON;
 SELECT DB_NAME(), SCHEMA_NAME();
 
@@ -35,24 +35,27 @@ SELECT tt.type_table_object_id, s.name, tt.name, 'TT', 0, CAST(0 AS bit)
 FROM sys.table_types AS tt
 JOIN sys.schemas AS s ON s.schema_id = tt.schema_id;
 
-SELECT c.object_id, c.name, t.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed, c.column_id
+SELECT c.object_id, c.name, t.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed, c.column_id,
+       CASE WHEN t.is_user_defined = 1 THEN SCHEMA_NAME(t.schema_id) END
 FROM sys.all_columns AS c
 JOIN sys.types AS t ON t.user_type_id = c.user_type_id
 JOIN sys.all_objects AS o ON o.object_id = c.object_id
 WHERE o.type IN ('U', 'V', 'IF', 'TF', 'FT')
   AND (o.is_ms_shipped = 0 OR @sys = 1)
 UNION ALL
-SELECT c.object_id, c.name, t.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed, c.column_id
+SELECT c.object_id, c.name, t.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed, c.column_id,
+       CASE WHEN t.is_user_defined = 1 THEN SCHEMA_NAME(t.schema_id) END
 FROM sys.columns AS c
 JOIN sys.types AS t ON t.user_type_id = c.user_type_id
 JOIN sys.table_types AS tt ON tt.type_table_object_id = c.object_id
 ORDER BY 1, 10;
 
-SELECT p.object_id, p.name, t.name, p.max_length, p.precision, p.scale, p.is_output, p.has_default_value, p.parameter_id
+SELECT p.object_id, p.name, CASE WHEN p.is_cursor_ref = 1 THEN 'cursor' ELSE t.name END, p.max_length, p.precision, p.scale, p.is_output, p.has_default_value, p.parameter_id,
+       CASE WHEN t.is_user_defined = 1 THEN SCHEMA_NAME(t.schema_id) END
 FROM sys.all_parameters AS p
-JOIN sys.types AS t ON t.user_type_id = p.user_type_id
+LEFT JOIN sys.types AS t ON t.user_type_id = p.user_type_id -- a cursor parameter has no type row
 JOIN sys.all_objects AS o ON o.object_id = p.object_id
-WHERE p.parameter_id > 0 AND (o.is_ms_shipped = 0 OR @sys = 1)
+WHERE p.parameter_id > 0 AND (o.is_ms_shipped = 0 OR @sys = 1) AND (t.user_type_id IS NOT NULL OR p.is_cursor_ref = 1)
 ORDER BY 1, 9;
 
 SELECT fk.object_id, fk.name, ps.name, pt.name, rs.name, rt.name, pc.name, rc.name, fkc.constraint_column_id
@@ -69,14 +72,17 @@ ORDER BY 1, 9;
 SELECT i.object_id, i.index_id, i.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_disabled
 FROM sys.indexes AS i
 JOIN sys.objects AS o ON o.object_id = i.object_id
-WHERE i.name IS NOT NULL AND (o.is_ms_shipped = 0 OR @sys = 1) AND o.type IN ('U', 'V')
+WHERE i.name IS NOT NULL AND i.is_hypothetical = 0 AND (o.is_ms_shipped = 0 OR @sys = 1) AND o.type IN ('U', 'V')
 ORDER BY 1, 2;
 
 SELECT ic.object_id, ic.index_id, c.name, ic.is_included_column
 FROM sys.index_columns AS ic
 JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 JOIN sys.objects AS o ON o.object_id = ic.object_id
+JOIN sys.indexes AS i ON i.object_id = ic.object_id AND i.index_id = ic.index_id
 WHERE (o.is_ms_shipped = 0 OR @sys = 1) AND o.type IN ('U', 'V')
+  -- Not the partitioning column a rowstore index (type 1, 2) carries without it being a key or included.
+  AND (ic.key_ordinal > 0 OR ic.is_included_column = 1 OR i.type NOT IN (1, 2))
 ORDER BY 1, 2, ic.is_included_column, ic.key_ordinal, ic.index_column_id;
 
 SELECT name, type_desc, physical_name, CAST(size AS bigint) * 8 / 1024 FROM sys.database_files ORDER BY file_id;";
@@ -96,6 +102,7 @@ ORDER BY bs.backup_finish_date DESC;";
                 cmd.Parameters.AddWithValue("@sys", includeSystemObjects ? 1 : 0);
                 cn.Open();
                 DatabaseSchema schema;
+                var byId = new Dictionary<int, DbObject>();
                 using (var r = cmd.ExecuteReader())
                 {
                     r.Read();
@@ -112,7 +119,6 @@ ORDER BY bs.backup_finish_date DESC;";
                         if (r.GetByte(1) == 0 && !string.Equals(db, schema.DatabaseName, StringComparison.OrdinalIgnoreCase)) schema.OtherDatabases.Add(db);
                     }
 
-                    var byId = new Dictionary<int, DbObject>();
                     var triggerParents = new List<(DbObject Trigger, int ParentId)>();
                     r.NextResult();
                     while (r.Read())
@@ -132,7 +138,10 @@ ORDER BY bs.backup_finish_date DESC;";
                         if (!byId.TryGetValue(r.GetInt32(0), out var obj)) continue;
                         obj.Columns.Add(new DbColumn(r.GetString(1),
                             TypeText(r.GetString(2), r.GetInt16(3), r.GetByte(4), r.GetByte(5)),
-                            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetInt32(9)));
+                            r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetInt32(9))
+                        {
+                            TypeSchema = r.IsDBNull(10) ? null : r.GetString(10),
+                        });
                     }
 
                     r.NextResult();
@@ -141,7 +150,10 @@ ORDER BY bs.backup_finish_date DESC;";
                         if (!byId.TryGetValue(r.GetInt32(0), out var obj)) continue;
                         obj.Parameters.Add(new DbParameter(r.GetString(1),
                             TypeText(r.GetString(2), r.GetInt16(3), r.GetByte(4), r.GetByte(5)),
-                            r.GetBoolean(6), r.GetBoolean(7), r.GetInt32(8)));
+                            r.GetBoolean(6), r.GetBoolean(7), r.GetInt32(8))
+                        {
+                            TypeSchema = r.IsDBNull(9) ? null : r.GetString(9),
+                        });
                     }
 
                     r.NextResult();
@@ -175,6 +187,7 @@ ORDER BY bs.backup_finish_date DESC;";
                     while (r.Read())
                         schema.Files.Add(new DbFile(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3)));
                 }
+                LoadGeneratedColumns(cn, byId);
                 LoadBackupHistory(cn, schema);
                 LoadLinkedServers(cn, schema);
                 // Separate round trips: missing permissions (or Azure SQL Database's server view) only lose principals.
@@ -210,6 +223,33 @@ FROM sys.server_role_members AS rm
 JOIN sys.server_principals AS r ON r.principal_id = rm.role_principal_id
 JOIN sys.server_principals AS m ON m.principal_id = rm.member_principal_id
 ORDER BY 1, 2;";
+
+        /// <summary>
+        /// Marks GENERATED ALWAYS and HIDDEN columns (temporal and ledger tables). Its own round trip because the
+        /// two catalog columns exist from SQL Server 2016: on an older server this fails and nothing else is lost.
+        /// </summary>
+        private static void LoadGeneratedColumns(SqlConnection cn, Dictionary<int, DbObject> byId)
+        {
+            try
+            {
+                const string query = "SELECT object_id, name, generated_always_type, is_hidden FROM sys.columns WHERE generated_always_type <> 0 OR is_hidden = 1;";
+                using (var cmd = new SqlCommand(query, cn) { CommandTimeout = 15 })
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                    {
+                        if (!byId.TryGetValue(r.GetInt32(0), out var obj)) continue;
+                        var name = r.GetString(1);
+                        var column = obj.Columns.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal));
+                        if (column == null) continue;
+                        column.IsGeneratedAlways = r.GetByte(2) != 0;
+                        column.IsHidden = r.GetBoolean(3);
+                    }
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"No generated-column flags: {ex.Message}");
+            }
+        }
 
         private static void LoadLinkedServers(SqlConnection cn, DatabaseSchema schema)
         {
@@ -407,6 +447,9 @@ ORDER BY 1, 10;";
                 case "time":
                 case "datetimeoffset":
                     return scale == 7 ? name : $"{name}({scale})";
+                case "vector":
+                    // Stored as an 8-byte header and a 4-byte float per dimension.
+                    return maxLength > 8 && (maxLength - 8) % 4 == 0 ? $"{name}({(maxLength - 8) / 4})" : name;
                 default:
                     return name;
             }
