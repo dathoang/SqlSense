@@ -210,7 +210,8 @@ namespace SqlSense.App.Data
                             Columns = Enumerable.Range(0, count).Select(i => reader.GetName(i)).ToArray(),
                             RightAlign = Enumerable.Range(0, count).Select(i => ValueText.IsNumeric(reader.GetFieldType(i))).ToArray(),
                             Types = Enumerable.Range(0, count).Select(i => reader.GetDataTypeName(i)).ToArray(),
-                            // What the connection knows already: nothing is sent for it.
+                            // What the connection knows already: nothing is sent for it. Taken before the rows are
+                            // read, so a USE later in the batch can't change what this result is stamped with.
                             Connection = Info,
                             Database = cn.Database,
                         };

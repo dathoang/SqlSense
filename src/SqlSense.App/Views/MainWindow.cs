@@ -330,7 +330,8 @@ namespace SqlSense.App.Views
             {
                 var source = origin.Tab;
                 text = InDatabase(text, database, source);
-                if (source.FilePath == null && source.Editor.Text.Length == 0)
+                // Not while it runs: a run may end in another database, and the USE above was decided for this one.
+                if (source.FilePath == null && source.Editor.Text.Length == 0 && !source.IsRunning)
                 {
                     tab = source;
                     Select(source);
