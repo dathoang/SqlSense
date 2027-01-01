@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SqlSense.Core.Completion;
+using SqlSense.Data.Connections;
+using SqlSense.Diagnostics;
+using SqlSense.Schema;
+using SqlSense.Settings;
+
+namespace SqlSense.App
+{
+    /// <summary>
+    /// What the windows share: the saved connections (the same file the language server uses), the settings, the
+    /// snippets and the list of recently picked suggestions.
+    /// </summary>
+    internal sealed class AppState
+    {
+        private AppState(string connectionsPath, string settingsPath)
+        {
+            ConnectionsPath = connectionsPath;
+            SettingsPath = settingsPath;
+        }
+
+        public string ConnectionsPath { get; }
+        public string SettingsPath { get; }
+        public ConnectionStore Connections { get; private set; }
+        public CompletionHistory History { get; } = new CompletionHistory();
+        public SnippetLibrary Snippets { get; private set; } = new SnippetLibrary();
+
+        /// <summary>Most rows kept per result set; the rest are counted but not held in memory.</summary>
+        public int MaxRows { get; private set; } = 100_000;
+
+        /// <summary>Set when a file could not be read at start-up, to show once.</summary>
+        public string LoadWarning { get; private set; }
+
+        /// <summary>~/.config/sqlsense/settings.json: the same "sqlSense" options as the other hosts, plus "app".</summary>
+        public static string DefaultSettingsPath =>
+            Path.Combine(Path.GetDirectoryName(ConnectionStore.DefaultPath), "settings.json");
+
+        public static AppState Load(string connectionsPath = null, string settingsPath = null)
+        {
+            var state = new AppState(connectionsPath ?? ConnectionStore.DefaultPath, settingsPath ?? DefaultSettingsPath);
+            try
+            {
+                state.Connections = ConnectionStore.Load(state.ConnectionsPath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                // Keep the damaged file: nothing is saved over it until the user adds a connection.
+                state.Connections = new ConnectionStore(state.ConnectionsPath);
+                state.LoadWarning = ex.Message;
+            }
+            state.ReloadSettings();
+            return state;
+        }
+
+        /// <summary>True when a saved connection still has its password written in the file (saved by an earlier version).</summary>
+        public bool HasPasswordsInFile => SecretStore.AnyPlain(Connections);
+
+        /// <summary>
+        /// Moves passwords still written in connections.json into the keyring. Talks to the keyring, so it belongs on a
+        /// background thread; it works on its own copy of the file, and the caller then calls
+        /// <see cref="ReloadConnections"/> on the UI thread. Returns what to tell the user, or null when nothing moved.
+        /// </summary>
+        public static string MovePasswordsToKeyring(string connectionsPath)
+        {
+            ConnectionStore store;
+            try
+            {
+                store = ConnectionStore.Load(connectionsPath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                return null;
+            }
+            if (!SecretStore.AnyPlain(store)) return null;
+            string result;
+            try
+            {
+                var moved = SecretStore.ProtectAll(store);
+                result = $"Moved {moved} password{(moved == 1 ? "" : "s")} from the connections file into the keyring.";
+            }
+            catch (SecretStoreException ex)
+            {
+                // They stay where they are, and still work. Any that did move before the failure are saved below.
+                result = "Passwords are still in the connections file: " + ex.Message + ".";
+            }
+            try
+            {
+                store.Save();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                result = "Could not rewrite " + connectionsPath + ": " + ex.Message;
+            }
+            Log.Info(result);
+            return result;
+        }
+
+        /// <summary>Reads connections.json again: another program (sqlsense-ls) may have changed it. False when it can't be read.</summary>
+        public bool ReloadConnections()
+        {
+            try
+            {
+                Connections = ConnectionStore.Load(ConnectionsPath);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                Log.Info("Connections not reloaded: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Applies one change to the file as it is now, not as it was when the app started, so connections added
+        /// elsewhere in the meantime are kept.
+        /// </summary>
+        /// <exception cref="IOException">Also for a file that can't be read back (nothing is written then).</exception>
+        public void UpdateConnections(Action<ConnectionStore> change)
+        {
+            ConnectionStore store;
+            try
+            {
+                store = ConnectionStore.Load(ConnectionsPath);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new IOException(ex.Message, ex);
+            }
+            change(store);
+            store.Save();
+            Connections = store;
+        }
+
+        public void ReloadSettings()
+        {
+            JsonNode root = null;
+            try
+            {
+                if (File.Exists(SettingsPath))
+                    root = JsonNode.Parse(File.ReadAllText(SettingsPath), null,
+                        new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+            {
+                LoadWarning = $"{SettingsPath}: {ex.Message}";
+            }
+            // Anything but an object (an array, a number) counts as no settings.
+            var file = root as JsonObject;
+            if (root != null && file == null) LoadWarning = $"{SettingsPath}: expected a JSON object.";
+            var settings = SqlSenseSettings.FromJson(file?["sqlSense"] as JsonObject ?? file ?? new JsonObject());
+            SqlSenseSettings.Update(settings);
+            Snippets = settings.LoadSnippets();
+            if ((file?["app"] as JsonObject)?["maxRows"] is JsonValue v && v.TryGetValue(out int rows) && rows > 0) MaxRows = rows;
+        }
+
+        public IEnumerable<string> ConnectionNames => Connections.Connections.Keys;
+
+        public string DefaultConnectionName =>
+            !string.IsNullOrWhiteSpace(Connections.Default) && Connections.Connections.ContainsKey(Connections.Default) ? Connections.Default
+            : Connections.Connections.Keys.FirstOrDefault();
+
+        /// <summary>The usable form of a saved connection, switched to <paramref name="database"/> when given; null if unknown.</summary>
+        public SsmsConnectionInfo Resolve(string name, string database = null) =>
+            name != null && Connections.Connections.TryGetValue(name, out var connectionString)
+                ? SsmsConnectionInfo.FromConnectionString(connectionString, database)
+                : null;
+    }
+}

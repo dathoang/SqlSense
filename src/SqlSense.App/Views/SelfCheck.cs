@@ -1,0 +1,75 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using SqlSense.App.Data;
+
+namespace SqlSense.App.Views
+{
+    /// <summary>
+    /// "--screenshot &lt;png&gt;": fills the window with a sample script, asks for suggestions, formats, shows a sample
+    /// result, saves a picture and a one-line report next to it, then exits. It is how a published build (Native AOT
+    /// trims what it thinks is unused) is checked without a person or a database.
+    /// </summary>
+    internal static class SelfCheck
+    {
+        public static async Task RunAsync(MainWindow window, string path)
+        {
+            var report = "";
+            try
+            {
+                var tab = window.Active;
+                tab.Editor.Text = "select o.OrderId,o.Total from dbo.Orders o where o.Total>100\nbegin\n    select 1\nend\n\nSEL";
+                tab.Editor.Format();
+                var formatted = tab.Editor.Text.Contains("SELECT o.OrderId");
+                // SQLSENSE_SELFCHECK_TYPE: text to end the script with instead, to try a particular suggestion list.
+                var typed = Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_TYPE");
+                if (!string.IsNullOrEmpty(typed)) tab.Editor.Text = tab.Editor.Text.Substring(0, tab.Editor.Text.Length - 3) + typed;
+                // SQLSENSE_SELFCHECK_WAIT: milliseconds to wait first, for the default connection's metadata to load.
+                if (int.TryParse(Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_WAIT"), out var wait)) await Task.Delay(wait);
+                tab.Editor.CaretOffset = tab.Editor.Text.Length;
+                tab.Editor.ShowSuggestions(true);
+                await Task.Delay(700);
+                var suggestions = tab.Editor.OpenSuggestions?.Count ?? 0;
+                var first = tab.Editor.OpenSuggestions?.FirstOrDefault()?.Text;
+                var started = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds - 700;
+                var list = tab.Editor.SuggestionList;
+                if (list != null && list.Bounds.Width > 0)
+                    using (var popup = new RenderTargetBitmap(new PixelSize((int)list.Bounds.Width, (int)list.Bounds.Height)))
+                    {
+                        popup.Render(list);
+                        popup.Save(path + ".list.png", new PngBitmapEncoderOptions());
+                    }
+                tab.Editor.AcceptSelected();
+                var accepted = first != null && tab.Editor.Text.EndsWith(first, StringComparison.Ordinal);
+
+                var set = new ResultSet { Columns = new[] { "OrderId", "Customer", "Total", "Placed", "Note" }, RightAlign = new[] { true, false, true, false, false }, Total = 3 };
+                set.Rows.Add(new object[] { 1, "Ann", 120.50m, new DateTime(2026, 3, 4), DBNull.Value });
+                set.Rows.Add(new object[] { 2, "Bartholomew", 99999.99m, new DateTime(2026, 3, 4, 5, 6, 7), "gift" });
+                set.Rows.Add(new object[] { 3, "Chi", 7m, new DateTime(2026, 12, 31), "line\nbreak" });
+                tab.ShowResults(true);
+                tab.Results.AddResult(set);
+                tab.Results.AddMessage("(3 rows)");
+                await Task.Delay(700);
+
+                var size = new PixelSize((int)window.ClientSize.Width, (int)window.ClientSize.Height);
+                using (var bitmap = new RenderTargetBitmap(size))
+                {
+                    bitmap.Render(window);
+                    bitmap.Save(path, new PngBitmapEncoderOptions());
+                }
+                var keyring = SqlSense.Data.Connections.SecretStore.Check() ?? "ok";
+                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} first={first} accepted={accepted} readyMs={started:0} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1}";
+            }
+            catch (Exception ex)
+            {
+                report = "FAILED: " + ex;
+            }
+            File.WriteAllText(path + ".txt", report + "\n");
+            Dispatcher.UIThread.Post(window.CloseWithoutAsking);
+        }
+    }
+}

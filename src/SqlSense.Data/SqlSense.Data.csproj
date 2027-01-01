@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What every host outside SSMS shares: SQL Server metadata loading and its cache, saved connections, settings.
+       Used by the language server (SqlSense.LanguageServer) and the desktop app (SqlSense.App). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <RootNamespace>SqlSense</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <!-- The keyring (Connections/SecretStore). The same library and version Avalonia brings for its own D-Bus use. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SqlSense.Core\SqlSense.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The metadata queries and the cache are the SSMS extension's own source files, so every host loads the same
+         schema. They compile here against Microsoft.Data.SqlClient and the small stand-ins in Hosting/. -->
+    <Compile Include="..\SqlSense.Vsix\Schema\SchemaLoader.cs" Link="Schema\SchemaLoader.cs" />
+    <Compile Include="..\SqlSense.Vsix\Schema\SchemaService.cs" Link="Schema\SchemaService.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="sqlsense-ls" />
+    <InternalsVisibleTo Include="SqlSense.LanguageServer.Tests" />
+    <InternalsVisibleTo Include="SqlSense.App" />
+    <InternalsVisibleTo Include="SqlSense.App.Tests" />
+  </ItemGroup>
+</Project>

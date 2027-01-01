@@ -6,4 +6,9 @@
     <BaseIntermediateOutputPath>$(SqlSenseBuildRoot)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
     <BaseOutputPath>$(SqlSenseBuildRoot)bin\$(MSBuildProjectName)\</BaseOutputPath>
   </PropertyGroup>
+  <!-- Off Windows (the language server and tests build on Linux/macOS), build into .artifacts/ so a checkout
+       shared with Windows never mixes its bin/obj with files the other system wrote. -->
+  <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
+    <ArtifactsPath>$(MSBuildThisFileDirectory).artifacts</ArtifactsPath>
+  </PropertyGroup>
 </Project>

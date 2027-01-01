@@ -658,3 +658,69 @@ Kết quả: `dist\SqlSense-<version>\` và `dist\SqlSense-<version>.zip` (VSIX 
 LICENSE), cùng `dist\SqlSense-<version>.vsix` và `dist\HUONG-DAN-SU-DUNG-<version>.docx` để đính kèm riêng lên
 GitHub Release; `dist\SqlSense.vsix` luôn là bản build mới nhất. **Phải tăng `-Version`** mỗi lần phát hành, nếu không máy đã cài
 bản cũ sẽ từ chối cài đè.
+
+---
+
+## 9. Linux, macOS và các trình soạn thảo khác (Zed)
+
+SSMS chỉ chạy trên Windows. Trên Linux và macOS, cùng bộ máy SqlSense chạy dưới dạng language server `sqlsense-ls`
+cho các trình soạn thảo hỗ trợ Language Server Protocol; kho mã có sẵn extension cho trình soạn thảo **Zed**.
+
+Những gì dùng được: gợi ý (bảng, cột, điều kiện JOIN, mẫu INSERT và EXEC, snippet, sinh mã ALTER), định dạng với
+cùng các tùy chọn, gập mã, thông tin khi rê chuột, tô sáng cặp cột/giá trị của INSERT và bung `SELECT *`. Truy vấn
+chạy bằng `sqlsense-ls run` (gán phím F5), kết quả in dạng văn bản trong terminal của trình soạn thảo. Những gì không
+có: lưới kết quả cùng chức năng xuất dữ liệu, và màu theo kết nối, vì chúng thuộc về SSMS.
+
+Cài đặt tóm tắt (chi tiết trong `src/SqlSense.Zed/README.md` của kho mã):
+
+1. Build và cài server: `deploy/Build-LanguageServer.sh --install` (cần .NET 10 SDK).
+2. Trong Zed cài extension **SQL**, sau đó chọn **Install Dev Extension** và trỏ tới thư mục `src/SqlSense.Zed`.
+3. Lưu kết nối bằng lệnh `sqlsense-ls connection add` trong terminal (lệnh sẽ hỏi server, database và tài khoản), hoặc
+   đặt tên các kết nối trong phần cài đặt của Zed:
+
+```json
+"lsp": {
+  "sqlsense": {
+    "settings": {
+      "sqlSense": {
+        "connections": {
+          "dev": "Server=localhost,1433;Database=Shop;User Id=sa;Password=${env:SHOP_DEV_PASSWORD};TrustServerCertificate=true"
+        },
+        "connection": "dev"
+      }
+    }
+  }
+}
+```
+
+- `${env:NAME}` đọc mật khẩu từ biến môi trường, nên mật khẩu không nằm trong tệp cài đặt.
+- Một tệp có thể chọn kết nối khác bằng chú thích ở dòng đầu: `-- sqlsense: prod`.
+- Các tùy chọn ở mục 2 đến 4 giữ nguyên tên, đặt dưới `sqlSense` (`suggestions`, `formatting`, `general`).
+- Chỉ hỗ trợ đăng nhập SQL (và Kerberos cho xác thực Windows); Microsoft Entra ID chưa được hỗ trợ.
+
+### 9.1 SqlSense Studio (ứng dụng desktop)
+
+SqlSense Studio là một công cụ truy vấn nhỏ, chạy độc lập trên Linux, macOS và Windows, dùng khi không có SSMS: lưu
+kết nối, trình soạn thảo T-SQL có gợi ý, định dạng, gập mã và thông tin nhanh của SqlSense, cùng lưới kết quả. Đây là
+một chương trình native; không cần cài .NET. Build và cài từ mã nguồn bằng `deploy/Build-App.sh --install`, sau đó mở
+**SqlSense Studio** từ menu ứng dụng hoặc chạy `sqlsense-studio`.
+
+- **Connections…** thêm, sửa, kiểm tra và xoá các kết nối đã lưu (dùng chung với `sqlsense-ls`). Hai danh sách trên
+  thanh công cụ chọn kết nối và database cho tab truy vấn đang mở.
+- Mỗi tab truy vấn giữ kết nối riêng, nên bảng tạm và `USE` vẫn còn hiệu lực giữa các lần chạy.
+- Mật khẩu được lưu trong keyring của desktop (KWallet, GNOME Keyring hoặc KeePassXC, qua Secret Service), không nằm
+  trong file kết nối. Nếu không có keyring, ứng dụng sẽ báo, và bấm Save lần thứ hai sẽ giữ mật khẩu trong file.
+
+| Phím | Tác dụng |
+|---|---|
+| F5 hoặc Ctrl+E | Chạy phần đang chọn, hoặc cả script |
+| Alt+Break | Huỷ truy vấn đang chạy |
+| Ctrl+Space | Gợi ý |
+| Ctrl+Shift+F | Định dạng phần đang chọn, hoặc cả script |
+| Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+W | Truy vấn mới / mở / lưu / đóng |
+| Ctrl+R | Hiện hoặc ẩn kết quả |
+| Ctrl+Shift+R | Tải lại gợi ý |
+| Ctrl+C trong lưới | Sao chép các dòng đang chọn (dán được vào bảng tính) |
+
+Tuỳ chọn được đọc từ `~/.config/sqlsense/settings.json`: các tên ở mục 2 đến 4 nằm dưới `"sqlSense"`, và
+`"app": { "maxRows": 100000 }` cho số dòng giữ lại của mỗi kết quả.

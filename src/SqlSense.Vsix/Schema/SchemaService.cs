@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Concurrent;
+#if NET
+using Microsoft.Data.SqlClient; // the language server (src/SqlSense.LanguageServer) compiles this file too
+#else
 using System.Data.SqlClient;
+#endif
 using System.Diagnostics;
 using System.Threading.Tasks;
 using SqlSense.Core.Schema;
@@ -50,14 +54,15 @@ namespace SqlSense.Schema
                 return null;
             }
 
-            var connectionString = ConnectionStringFor(conn, databaseOverride, out var database);
+            var database = DatabaseFor(conn, databaseOverride);
             var key = KeyFor(conn, database);
             var serverKey = ServerKeyFor(conn);
             Cache.GetOrAdd(key, _ => new Entry { ServerKey = serverKey });
             Func<string, string, DatabaseSchema> resolver = (server, db) => server == null ? Get(conn, db) : GetLinked(conn, server, db);
             var loaded = GetCached(key, conn.Server + "/" + database, () =>
             {
-                var schema = SchemaLoader.Load(connectionString, SqlSenseSettings.Current.IncludeSystemObjects);
+                // The string is built here, on the loading thread: outside SSMS it may have to ask the keyring for the password.
+                var schema = SchemaLoader.Load(ConnectionStringFor(conn, databaseOverride, out _), SqlSenseSettings.Current.IncludeSystemObjects);
                 schema.Resolver = resolver;
                 return schema;
             });
@@ -95,13 +100,12 @@ namespace SqlSense.Schema
         public static DatabaseSchema GetLinked(SsmsConnectionInfo conn, string server, string database)
         {
             if (conn == null || conn.Unsupported != null || string.IsNullOrEmpty(server)) return null;
-            var connectionString = conn.ConnectionString;
             var key = $"{conn.Server}|linked:{server}|{database}|{conn.User}|{conn.AuthenticationType}".ToLowerInvariant();
             return GetCached(key, server + "/" + (database ?? "databases") + " (via " + conn.Server + ")", () =>
             {
                 var schema = database == null
-                    ? SchemaLoader.LoadLinkedCatalog(connectionString, server)
-                    : SchemaLoader.LoadLinkedDatabase(connectionString, server, database);
+                    ? SchemaLoader.LoadLinkedCatalog(conn.ConnectionString, server)
+                    : SchemaLoader.LoadLinkedDatabase(conn.ConnectionString, server, database);
                 schema.Resolver = (srv, db) => srv == null ? null : GetLinked(conn, srv, db);
                 return schema;
             });
@@ -140,7 +144,7 @@ namespace SqlSense.Schema
         public static bool Refresh(SsmsConnectionInfo conn, string databaseOverride)
         {
             if (conn == null || conn.Unsupported != null) return false;
-            ConnectionStringFor(conn, databaseOverride, out var database);
+            var database = DatabaseFor(conn, databaseOverride);
             var entry = Cache.GetOrAdd(KeyFor(conn, database), _ => new Entry());
             lock (entry) entry.ForceReload = true;
             Get(conn, databaseOverride);
@@ -166,6 +170,12 @@ namespace SqlSense.Schema
             database = databaseOverride;
             return new SqlConnectionStringBuilder(conn.ConnectionString) { InitialCatalog = databaseOverride }.ConnectionString;
         }
+
+        /// <summary>The database <see cref="ConnectionStringFor"/> connects to, without building the string.</summary>
+        private static string DatabaseFor(SsmsConnectionInfo conn, string databaseOverride) =>
+            string.IsNullOrEmpty(databaseOverride) || string.Equals(databaseOverride, conn.Database, StringComparison.OrdinalIgnoreCase)
+                ? conn.Database
+                : databaseOverride;
 
         private static string FirstLine(string message)
         {

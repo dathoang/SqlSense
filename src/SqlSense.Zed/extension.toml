@@ -1,0 +1,12 @@
+id = "sqlsense"
+name = "SqlSense"
+version = "0.1.0"
+schema_version = 1
+authors = ["Dat Hoang"]
+description = "T-SQL suggestions, formatting, folding and hover for SQL Server, powered by the SqlSense language server."
+repository = "https://github.com/dathoang/SqlSense"
+
+# The SQL language itself (grammar, highlighting) comes from Zed's "SQL" extension; this one adds the language server.
+[language_servers.sqlsense]
+name = "SqlSense"
+languages = ["SQL"]

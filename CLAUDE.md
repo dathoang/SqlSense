@@ -1,6 +1,7 @@
 # SqlSense
 
-T-SQL suggestions, autocomplete and formatter extension for **SSMS 22** (x64, Visual Studio 18 shell).
+T-SQL suggestions, autocomplete and formatter extension for **SSMS 22** (x64, Visual Studio 18 shell), plus a language
+server (`sqlsense-ls`, with a Zed extension) and a desktop app (SqlSense Studio) that bring the same engine to Linux/macOS.
 Independent implementation: never copy, decompile into, or load Redgate SQL Prompt code or binaries.
 
 ## Commands
@@ -15,6 +16,19 @@ dotnet test tests\SqlSense.Core.Tests
 # Install into SSMS 22 (SSMS 22 must be closed; 04cbd0c1 = this machine's instance id from SSMS.isolation.ini)
 & "C:\Program Files\Microsoft SQL Server Management Studio 22\Release\Common7\IDE\VSIXInstaller.exe" /quiet /instanceIds:04cbd0c1 src\SqlSense.Vsix\bin\Release\SqlSense.vsix
 ```
+
+```sh
+# Linux/macOS: engine + language server tests, then a self-contained sqlsense-ls in dist/ (--install links ~/.local/bin/sqlsense-ls)
+dotnet test tests/SqlSense.Core.Tests && dotnet test tests/SqlSense.LanguageServer.Tests
+deploy/Build-LanguageServer.sh --install
+# Desktop app: tests, then a Native AOT build in dist/ (--install: ~/.local/bin/sqlsense-studio + launcher entry)
+dotnet test tests/SqlSense.App.Tests && deploy/Build-App.sh --install --skip-tests
+# Zed extension compile check (Zed itself builds it on Install Dev Extension › src/SqlSense.Zed)
+(cd src/SqlSense.Zed && cargo build --release --target wasm32-wasip2)
+```
+
+Off Windows, `Directory.Build.props` sends build output to `.artifacts/` (a checkout shared with Windows keeps its own
+bin/obj); the VSIX project builds only on Windows.
 
 Bump `Version` in `source.extension.vsixmanifest` before reinstalling over an existing install.
 
@@ -50,6 +64,39 @@ choice, and points the selector guide ↔ guide. Published to https://dathoang.g
   - `Schema/SsmsConnection`: reads the active window's connection by reflection (`SqlPackageBase` → `ServiceCache.ScriptFactory.CurrentlyActiveWndConnectionInfo.UIConnectionInfo`). `SchemaLoader` is one multi-result-set metadata query; `SchemaService` caches it per server/db/login and loads in the background.
   - `Connections/ConnectionColorService`: every 1 s reads each document frame's DocView (SSMS `SqlScriptEditorControl`) → `ConnectionInfoList[0]` (server, `AdvancedOptions["DATABASE"]`, `CUSTOM_CONNECTION_COLOR`), resolves a colour with `Core/Connections/ConnectionColorRules` (file `Documents\SqlSense\ConnectionColors.txt`), paints the tab via the shell's `DocumentView.IsTabGroupColorized`/`TabAccentBrush` (reflection; the document well's content frame uses the same brush while `ViewManager.Preferences.ColorizeDocumentTabs` is on, which SqlSense turns on in memory) and the status bar via `QEStatusBarManager.singleServerBackColor` + `UpdateStatusBar()`. The document-tab right-click menu (`IDM_VS_CTXT_EZDOCWINTAB` › Connection Color) acts on the active frame (the shell activates a tab before showing its menu), lists `ColorText.Palette` in fixed vsct slots (Database/Server submenus, ids in `PackageIds.Tab*`; keep `TabPaletteSlots` = palette size) and rewrites the file via `ConnectionColorRules.SetRule/RemoveRule`. `SetTabColorBlocker` (priority command target) hides the shell's VsStd17 Set Tab Color commands.
   - `Settings/registration.json` is the Unified Settings manifest (Tools › Options › SqlSense; monikers `sqlSense.*`, one-time migration from the old DialogPage registry values). `Settings/SettingsStore` reads it via `ISettingsManager` (service GUID declared locally; the SDK type is internal), re-reads on change and publishes to `SqlSenseSettings.Current` (read from any thread). Adding an option = JSON entry + read (and write if StyleImport sets it) in `SettingsStore`.
+- `src/SqlSense.LanguageServer` (net10.0, `sqlsense-ls`): the LSP host, SqlSense.Vsix's counterpart for every other editor.
+  No LSP library: `Rpc/JsonRpcConnection` (framing; a reader thread plus one handler thread, so requests see earlier
+  document changes; queued requests can be cancelled), `Documents/Document` (immutable text + UTF-16 positions),
+  `Server.cs` (dispatch, connections) and `Server.Features.cs` (completion, hover, format, folding, highlights, code
+  action, commands). Completion lists are ranked by Core and sent `isIncomplete` with a `filterText` that starts with
+  the typed prefix, so clients keep the server's order and re-ask on every keystroke; each item carries the
+  `sqlsense.completionAccepted` command (history, ALTER scripting through `workspace/applyEdit` with the document
+  version). Schema loading, settings and the connection store come from `SqlSense.Data`.
+  Connections: saved ones (`Connections/ConnectionStore`, `~/.config/sqlsense/connections.json`, mode 600, managed by
+  `sqlsense-ls connection add|list|test|default|remove` = `ConnectionCli`) merged with `sqlSense.connections` from
+  settings (which win); `${env:NAME}` is expanded per value after parsing; `-- sqlsense: name` in a file's first lines
+  picks one (completed, switched by a first-line code action, described on hover), else the default; a client may
+  instead push `sqlsense/connection`. `sqlsense-ls run` (`Connections/QueryRunner`) executes a file or selection on a
+  saved connection and prints text tables: the stand-in for a results grid in editors without one.
+- `src/SqlSense.Zed`: Zed extension (Rust, `zed_extension_api`), only starts `sqlsense-ls` for language "SQL" and
+  passes `lsp.sqlsense` settings; user-facing setup is its README.
+- `src/SqlSense.Data` (net10.0): what the hosts outside SSMS share. Compiles `SqlSense.Vsix/Schema/SchemaLoader.cs` and
+  `SchemaService.cs` as linked files (hence their `#if NET` usings (`NETFRAMEWORK` is not defined in the classic VSIX project): change those with every host in mind) with
+  the stand-ins they need in `Hosting/` (`Log`, `SchemaStatus`, `SsmsConnectionInfo`, `SqlSenseSettings`), plus
+  `Connections/ConnectionStore` and `ScriptBatches` (GO splitting). `Connections/SecretStore`: passwords live in the
+  desktop keyring (`SecretService`, the freedesktop Secret Service over D-Bus with Tmds.DBus.Protocol; Linux only so
+  far) and the file keeps `Password=${keyring:name}`, resolved in `SsmsConnectionInfo.FromConnectionString`. Tests
+  install `FakeKeyring` by module initializer: never let a test reach the real keyring.
+- `src/SqlSense.App` (net10.0, Avalonia 12, "SqlSense Studio"): the desktop query tool. Published as **Native AOT**, so
+  nothing in it may need reflection: UI is built in C# (`Views/`, no XAML bindings; `App.axaml` only loads themes),
+  JSON is `JsonNode` only, grid cells fill themselves from `object[]` rows (`ResultsView`). `Editor/SqlEditor` is
+  AvaloniaEdit driven by Core (the list's own filtering is off; it is refilled from `CompletionEngine` on every
+  change). `Data/QuerySession` keeps one connection per tab and runs on a background thread; `Views/SelfCheck`
+  (`--screenshot file.png`) exercises a published build and writes a picture and a one-line report: run it after
+  changing dependencies, since trimming problems only show in the AOT build. Tests: `tests/SqlSense.App.Tests`
+  (Avalonia.Headless, xUnit v3).
+- `tests/SqlSense.LanguageServer.Tests`: drives `Server` through in-memory pipes (`TestClient`) with `TestSchema`
+  (`Server.SchemaOverride`); one xUnit collection, because the server keeps settings and sinks in statics.
 - `tests/SqlSense.Core.Tests`: xUnit; `TestSchema` is the shared fake database. Completion tests mark the caret with `|`.
 
 ## Rules that matter

@@ -1,0 +1,209 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Threading;
+using SqlSense.App.Data;
+using SqlSense.App.Editor;
+using SqlSense.Core.Analysis;
+using SqlSense.Core.Schema;
+using SqlSense.Diagnostics;
+using SqlSense.Schema;
+using SqlSense.Settings;
+
+namespace SqlSense.App.Views
+{
+    /// <summary>One query: its editor, its connection (kept open between runs) and its results.</summary>
+    internal sealed class QueryTab : Grid, IDisposable
+    {
+        private readonly AppState _state;
+        private readonly QuerySession _session = new QuerySession();
+        private readonly ResultsView _results = new ResultsView();
+        private string _savedText = "";
+        private System.Text.Encoding _encoding;
+
+        public QueryTab(AppState state, string title)
+        {
+            _state = state;
+            Title = title;
+            Editor = new SqlEditor(state, SchemaAt);
+            Editor.Status += text => Status?.Invoke(text);
+            Editor.TextChanged += (s, e) => Changed?.Invoke();
+
+            RowDefinitions = new RowDefinitions("*,Auto,0");
+            Children.Add(Editor);
+            var splitter = new GridSplitter { Height = 5, ResizeDirection = GridResizeDirection.Rows, IsVisible = false };
+            SetRow(splitter, 1);
+            Children.Add(splitter);
+            SetRow(_results, 2);
+            _results.IsVisible = false;
+            Children.Add(_results);
+        }
+
+        public SqlEditor Editor { get; }
+        public ResultsView Results => _results;
+        public string Title { get; private set; }
+        public string FilePath { get; private set; }
+        public string ConnectionName { get; private set; }
+        public string Database => _session.Database;
+        public SsmsConnectionInfo Connection => _session.Info;
+        public bool IsRunning { get; private set; }
+
+        /// <summary>The databases of this tab's server, once listed; the toolbar shows them while the tab is in front.</summary>
+        public System.Collections.Generic.List<string> Databases { get; set; } = new System.Collections.Generic.List<string>();
+        public bool IsModified => Editor.Text != _savedText;
+
+        /// <summary>Title, modified mark or running state changed.</summary>
+        public event Action Changed;
+        public event Action<string> Status;
+
+        public void UseConnection(string name)
+        {
+            if (IsRunning) return;
+            ConnectionName = name;
+            Databases = new System.Collections.Generic.List<string>();
+            _session.Use(_state.Resolve(name));
+            Preload();
+            Changed?.Invoke();
+        }
+
+        public void UseDatabase(string database)
+        {
+            if (IsRunning || string.IsNullOrEmpty(database) || string.Equals(database, _session.Database, StringComparison.OrdinalIgnoreCase)) return;
+            _session.ChangeDatabase(database);
+            Preload();
+            Changed?.Invoke();
+        }
+
+        public Task<System.Collections.Generic.List<string>> ListDatabasesAsync() => Task.Run(() => _session.ListDatabases());
+
+        /// <summary>Metadata for suggestions at a position: what is cached now. A miss starts a background load.</summary>
+        private DatabaseSchema SchemaAt(int offset)
+        {
+            var info = _session.Info;
+            if (info == null || info.Unsupported != null) return null;
+            return SchemaService.Get(info, ScriptText.DatabaseFromUse(Editor.Text, offset) ?? _session.Database);
+        }
+
+        private void Preload()
+        {
+            var info = _session.Info;
+            if (info != null && info.Unsupported == null && SqlSenseSettings.Current.Enabled) SchemaService.Get(info, _session.Database);
+        }
+
+        // ------------------------------------------------------------------ files
+
+        public void Load(string path)
+        {
+            // In the file's own encoding, which Save keeps: a script isn't re-encoded by being opened here.
+            var text = SqlSense.Data.Connections.TextFile.Read(path, out _encoding);
+            Editor.Text = text;
+            _savedText = Editor.Text;
+            FilePath = path;
+            Title = Path.GetFileName(path);
+            Changed?.Invoke();
+        }
+
+        public void Save(string path)
+        {
+            SqlSense.Data.Connections.TextFile.Write(path, Editor.Text, _encoding);
+            _savedText = Editor.Text;
+            FilePath = path;
+            Title = Path.GetFileName(path);
+            Changed?.Invoke();
+        }
+
+        // ------------------------------------------------------------------ run
+
+        public void ShowResults(bool show)
+        {
+            if (_results.IsVisible == show) return;
+            _results.IsVisible = show;
+            Children[1].IsVisible = show;
+            RowDefinitions[2].Height = show ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        }
+
+        public bool ResultsVisible => _results.IsVisible;
+
+        /// <summary>Runs the selection, or the whole script when nothing is selected.</summary>
+        public async Task RunAsync()
+        {
+            if (IsRunning) return;
+            var script = Editor.SelectedOrAllText;
+            if (string.IsNullOrWhiteSpace(script)) return;
+            if (_session.Info == null)
+            {
+                Status?.Invoke("Choose a connection first (Connections…).");
+                return;
+            }
+            IsRunning = true;
+            _results.Clear();
+            ShowResults(true);
+            Changed?.Invoke();
+            Status?.Invoke("Running…");
+
+            var maxRows = _state.MaxRows;
+            QueryOutcome outcome;
+            try
+            {
+                outcome = await Task.Run(() => _session.Run(script, maxRows,
+                    set => Dispatcher.UIThread.Post(() => _results.AddResult(set)),
+                    (message, isError) => Dispatcher.UIThread.Post(() => _results.AddMessage(message))));
+
+                // Posted after the result callbacks above, so the counts below see every result set.
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                if (_results.ResultSets == 0 || outcome.Failed) _results.ShowMessages();
+                var state = outcome.Cancelled ? "Cancelled" : outcome.Failed ? "Finished with errors" : "Done";
+                _results.AddMessage($"{state} in {outcome.Elapsed.TotalSeconds:0.00} s");
+                Status?.Invoke($"{state} · {outcome.Rows:N0} row{(outcome.Rows == 1 ? "" : "s")} · {outcome.Elapsed.TotalSeconds:0.00} s");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Running a query", ex);
+                _results.AddMessage(ex.GetType().Name + ": " + ex.Message);
+                _results.ShowMessages();
+                Status?.Invoke("Finished with errors");
+                return;
+            }
+            finally
+            {
+                // Whatever happened, the tab must not stay "running": Run, the connection lists and closing depend on it.
+                IsRunning = false;
+                Changed?.Invoke();
+            }
+
+            // Objects created or changed by the script show up in suggestions without a manual refresh.
+            try
+            {
+                var info = _session.Info;
+                if (!outcome.Failed && info != null && SqlSenseSettings.Current.RefreshAfterDdl)
+                    foreach (var database in DdlDetector.ChangedDatabases(script, _session.Database))
+                        SchemaService.Refresh(info, database);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Refresh after DDL", ex);
+            }
+        }
+
+        public void Cancel()
+        {
+            if (!IsRunning) return;
+            Status?.Invoke("Cancelling…");
+            _session.Cancel();
+        }
+
+        public void RefreshSuggestions()
+        {
+            var info = _session.Info;
+            SqlSense.Data.Connections.SecretStore.Invalidate();
+            if (info != null) SchemaService.Refresh(info, _session.Database);
+        }
+
+        public void Dispose()
+        {
+            _session.Cancel();
+            _session.Dispose();
+        }
+    }
+}
