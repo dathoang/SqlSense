@@ -137,7 +137,7 @@ ORDER BY bs.backup_finish_date DESC;";
                     {
                         if (!byId.TryGetValue(r.GetInt32(0), out var obj)) continue;
                         obj.Columns.Add(new DbColumn(r.GetString(1),
-                            TypeText(r.GetString(2), r.GetInt16(3), r.GetByte(4), r.GetByte(5)),
+                            TypeText(r.GetString(2), r.GetInt16(3), r.GetByte(4), r.GetByte(5), userDefined: !r.IsDBNull(10)),
                             r.GetBoolean(6), r.GetBoolean(7), r.GetBoolean(8), r.GetInt32(9))
                         {
                             TypeSchema = r.IsDBNull(10) ? null : r.GetString(10),
@@ -149,7 +149,7 @@ ORDER BY bs.backup_finish_date DESC;";
                     {
                         if (!byId.TryGetValue(r.GetInt32(0), out var obj)) continue;
                         obj.Parameters.Add(new DbParameter(r.GetString(1),
-                            TypeText(r.GetString(2), r.GetInt16(3), r.GetByte(4), r.GetByte(5)),
+                            TypeText(r.GetString(2), r.GetInt16(3), r.GetByte(4), r.GetByte(5), userDefined: !r.IsDBNull(9)),
                             r.GetBoolean(6), r.GetBoolean(7), r.GetInt32(8))
                         {
                             TypeSchema = r.IsDBNull(9) ? null : r.GetString(9),
@@ -428,8 +428,14 @@ ORDER BY 1, 10;";
             }
         }
 
-        public static string TypeText(string name, short maxLength, byte precision, byte scale)
+        /// <summary>
+        /// A type as it is declared: a system type with its length, precision or scale. A user-defined type
+        /// (<paramref name="userDefined"/>: the query gives its schema) is its name alone, whatever the name: an
+        /// alias type can be called dbo.[decimal] or dbo.[Time], and "decimal(10, 2)" is not what it is called.
+        /// </summary>
+        public static string TypeText(string name, short maxLength, byte precision, byte scale, bool userDefined = false)
         {
+            if (userDefined) return name;
             switch (name.ToLowerInvariant())
             {
                 case "varchar":

@@ -282,6 +282,42 @@ namespace SqlSense.Core.Tests
         }
 
         [Fact]
+        public void A_user_defined_type_named_like_a_built_in_one_is_still_the_users()
+        {
+            var schema = new DatabaseSchema("db");
+            schema.Add(new DbObject("dbo", "Json", DbObjectKind.TableType));
+            var proc = schema.Add(new DbObject("dbo", "Proc", DbObjectKind.Procedure));
+            proc.Parameters.Add(new DbParameter("@j", "Json", false, false, 1) { TypeSchema = "dbo" });
+            proc.Parameters.Add(new DbParameter("@d", "Date", true, false, 2) { TypeSchema = "dbo" });
+            proc.Parameters.Add(new DbParameter("@c", "Cursor", true, false, 3) { TypeSchema = "dbo" });
+            proc.Parameters.Add(new DbParameter("@x", "json", false, false, 4));
+            Assert.Equal(
+                "DECLARE @j [dbo].[Json];\n" +
+                "DECLARE @d [dbo].[Date];\n" +
+                "DECLARE @c [dbo].[Cursor];\n" +
+                "\n" +
+                "EXEC dbo.[Proc]\n" +
+                "    @j = @j, -- Json\n" +
+                "    @d = @d OUTPUT, -- Date, output\n" +
+                "    @c = @c OUTPUT, -- Cursor, output\n" +
+                "    @x = NULL; -- json\n" +
+                "\n" +
+                "SELECT @d AS [d], @c AS [c];\n", ObjectScripts.Execute(proc, schema));
+
+            var fn = schema.Add(new DbObject("dbo", "Fn", DbObjectKind.TableFunction));
+            fn.Parameters.Add(new DbParameter("@j", "JSON", false, false, 1) { TypeSchema = "dbo" });
+            Assert.StartsWith("DECLARE @j [dbo].[Json];\n\nSELECT *\nFROM dbo.Fn(\n    @j -- @j JSON\n", ObjectScripts.SelectFunction(fn, schema));
+
+            // A column of an alias type called timestamp is an ordinary column: it is written to.
+            var table = Table("T", Column("Id", "int", 1), Column("Stamp", "timestamp", 2), Column("Version", "rowversion", 3));
+            table.Columns[1].TypeSchema = "dbo";
+            Assert.Equal("INSERT INTO dbo.T (Id, Stamp)\nVALUES (\n", ObjectScripts.Insert(table).Substring(0, 39));
+            Assert.Contains("[Stamp] [dbo].[timestamp] NOT NULL", ObjectScripts.CreateTable(table, schema));
+            Assert.Equal("", Errors(ObjectScripts.Execute(proc, schema)));
+            Assert.Equal("", Errors(ObjectScripts.CreateTable(table, schema)));
+        }
+
+        [Fact]
         public void Generated_and_hidden_columns_are_not_written_to()
         {
             var table = Table("Accounts", Column("Id", "int", 1), Column("Balance", "money", 2));
