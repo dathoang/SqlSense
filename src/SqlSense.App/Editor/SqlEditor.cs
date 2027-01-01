@@ -13,7 +13,6 @@ using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
 using AvaloniaEdit.Folding;
-using AvaloniaEdit.Highlighting;
 using AvaloniaEdit.Rendering;
 using SqlSense.App.Views;
 using SqlSense.Core.Analysis;
@@ -39,6 +38,7 @@ namespace SqlSense.App.Editor
         private readonly AppState _state;
         private readonly Func<int, DatabaseSchema> _schemaAt;
         private readonly FoldingManager _foldings;
+        private readonly SqlColorizer _colors;
         private readonly DispatcherTimer _foldTimer;
         private readonly PairRenderer _pairs;
         private CompletionWindow _list;
@@ -66,7 +66,7 @@ namespace SqlSense.App.Editor
             Options.HighlightCurrentLine = true;
             Options.EnableHyperlinks = false;
             Options.EnableEmailHyperlinks = false;
-            SyntaxHighlighting = HighlightingManager.Instance.GetDefinition("TSQL");
+            _colors = SqlColorizer.Install(this);
             ApplyTheme();
             ActualThemeVariantChanged += (s, e) => ApplyTheme();
 
@@ -102,24 +102,10 @@ namespace SqlSense.App.Editor
             PointerHoverStopped += (s, e) => ToolTip.SetIsOpen(this, false);
         }
 
-        /// <summary>
-        /// The editor's built-in T-SQL colours are made for a white page; these follow the system's light or dark theme.
-        /// </summary>
+        /// <summary>The T-SQL colours (<see cref="SqlColors"/>) follow the system's light or dark theme.</summary>
         private void ApplyTheme()
         {
-            var definition = SyntaxHighlighting;
-            if (definition == null) return;
-            var dark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
-            foreach (var color in definition.NamedHighlightingColors)
-            {
-                var value = color.Name == "Comment" ? (dark ? "#6A9955" : "#008000")
-                    : color.Name == "Char" ? (dark ? "#CE9178" : "#A31515")
-                    : color.Name == "Keywords" ? (dark ? "#569CD6" : "#0000FF")
-                    : null;
-                if (value == null) continue;
-                color.Foreground = new SimpleHighlightingBrush(Color.Parse(value));
-                color.FontWeight = FontWeight.Normal;
-            }
+            _colors.Dark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
             TextArea.TextView.Redraw();
         }
 
@@ -359,6 +345,9 @@ namespace SqlSense.App.Editor
             }
         }
 
+        /// <summary>What colours the text (for tests).</summary>
+        internal SqlColorizer Colors => _colors;
+
         /// <summary>Moves the list's selection, as the arrow keys do.</summary>
         internal void SelectSuggestion(int index) => _list.CompletionList.SelectedItem = _list.CompletionList.CompletionData[index];
 
@@ -568,8 +557,8 @@ namespace SqlSense.App.Editor
         // ------------------------------------------------------------------ folding
 
         /// <summary>
-        /// The text is not SQL (one of the app's own files, open to be edited): no suggestions, folds, quick info or
-        /// formatting, which would all read it as a script.
+        /// The text is not SQL (one of the app's own files, open to be edited): no suggestions, folds, quick info,
+        /// formatting or T-SQL colours, which would all read it as a script.
         /// </summary>
         public bool PlainText
         {
@@ -578,6 +567,8 @@ namespace SqlSense.App.Editor
             {
                 if (_plainText == value) return;
                 _plainText = value;
+                _colors.Enabled = !value;
+                TextArea.TextView.Redraw();
                 SettingsChanged();
             }
         }
