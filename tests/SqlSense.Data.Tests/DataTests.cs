@@ -318,6 +318,33 @@ namespace SqlSense.Data.Tests
             Assert.Equal(2, ScriptBatches.Split("SELECT 1\r\n/* x */\r\nGO\r\nSELECT 2").Count);
             // A comment never closed: the rest is one batch, and the server says what is wrong with it.
             Assert.Single(ScriptBatches.Split("SELECT 1\n/*\nGO\nSELECT 2"));
+
+            // Two GO lines in one comment: the old splitter sent the DELETE between them as a batch of its own.
+            var two = ScriptBatches.Split("/*\nSELECT 1\nGO\nDELETE FROM dbo.Orders\nGO\nSELECT 2\n*/\nSELECT 3");
+            Assert.Contains("SELECT 3", Assert.Single(two).Text);
+
+            // Delimited names and double-quoted strings run over lines too (the server reads them so), and an
+            // apostrophe inside one opens no string: the GO lines after it still separate.
+            Assert.Single(ScriptBatches.Split("SELECT \"a\nGO\nb\""));
+            Assert.Single(ScriptBatches.Split("SELECT [a\nGO\nb]"));
+            Assert.Single(ScriptBatches.Split("SELECT [a]]\nGO\nb]"));
+            Assert.Equal(3, ScriptBatches.Split("SELECT 1 AS [it\n's]\nGO\nSELECT 2\nGO\nSELECT 3").Count);
+            Assert.Equal(3, ScriptBatches.Split("PRINT \"\nDon't run this twice\n\"\nGO\nDROP TABLE x\nGO\nSELECT 1").Count);
+            Assert.Equal(2, ScriptBatches.Split("SELECT [a'b], \"c'd\", 'e\"f[g'\nGO\nSELECT 2").Count);
+            Assert.Single(ScriptBatches.Split("SELECT N'a\nGO\nb'"));
+
+            // Counts and line numbers next to comments and strings.
+            var counted = ScriptBatches.Split("/* a\nGO 9\n*/ SELECT 'x\ny'\nGO 3\nSELECT 2");
+            Assert.Equal(2, counted.Count);
+            Assert.Equal(3, counted[0].Count);
+            Assert.Equal(1, counted[0].FirstLine);
+            Assert.Equal(6, counted[1].FirstLine);
+
+            // A carriage return alone is a line end, as the editor shows it: nothing after a GO line is lost.
+            var cr = ScriptBatches.Split("SELECT 1\rGO -- x\rSELECT 2");
+            Assert.Equal(2, cr.Count);
+            Assert.Equal("SELECT 2", cr[1].Text);
+            Assert.Equal(3, cr[1].FirstLine);
         }
 
         [Fact]
