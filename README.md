@@ -140,7 +140,8 @@ Manual install: `VSIXInstaller.exe /instanceIds:<id> SqlSense.vsix` from SSMS's 
 
 The same engine runs outside SSMS in `src/SqlSense.App`, a small query tool of its own for Linux, macOS and Windows (Avalonia, published as Native AOT:
 one native executable, no .NET to install): a connection manager, a T-SQL editor with the same suggestions, formatter,
-folding and quick info, and a results grid. Passwords are kept in
+folding and quick info, a results grid (sort, copy, export to Excel, CSV or an INSERT script), an object list and
+connection colours. Passwords are kept in
 the desktop keyring (Secret Service: KWallet, GNOME Keyring, KeePassXC), not in the connections file.
 
 ```sh

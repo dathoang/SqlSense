@@ -673,6 +673,19 @@ một chương trình native; không cần cài .NET. Build và cài từ mã ng
 - **Connections…** thêm, sửa, kiểm tra và xoá các kết nối đã lưu. Hai danh sách trên
   thanh công cụ chọn kết nối và database cho tab truy vấn đang mở.
 - Mỗi tab truy vấn giữ kết nối riêng, nên bảng tạm và `USE` vẫn còn hiệu lực giữa các lần chạy.
+- **Kết quả**: bấm vào tiêu đề cột để sắp xếp (bấm lần nữa để đảo chiều, lần thứ ba để trở về thứ tự của server).
+  Bấm chuột phải vào lưới để sao chép các dòng, sao chép dưới dạng script INSERT, mở script INSERT trong một truy vấn
+  mới, hoặc lưu thành Excel hay CSV. Khi chọn nhiều hơn một dòng thì chỉ xuất các dòng đang chọn, còn lại xuất tất cả.
+- **Objects** (F8) liệt kê bảng, view, thủ tục và hàm của database mà truy vấn đang dùng, lấy từ cùng metadata với
+  phần gợi ý. Gõ để lọc; chọn một đối tượng để xem cột, tham số và index; bấm đúp để chèn tên vào vị trí con trỏ. Bấm
+  chuột phải để mở **SELECT TOP 100** hoặc **Script as ALTER** trong một truy vấn mới.
+- **Colour** tô màu tab và thanh trạng thái của mọi truy vấn trên server này, hoặc chỉ trên database này, để không
+  chạy nhầm vào PROD. Các quy tắc nằm trong `~/.config/sqlsense/connection-colors.txt`, theo định dạng ở mục 6
+  (`server[/database] = màu`, với `*` và `?` là ký tự đại diện).
+- Trong trình soạn thảo: bấm Tab ngay sau dấu `*` trong danh sách SELECT để bung thành các cột; chọn một thủ tục, hàm,
+  view hoặc trigger sau `ALTER PROCEDURE` (và tương tự) trong một batch trống sẽ tải định nghĩa của nó dưới dạng
+  script ALTER; khi con trỏ nằm trên một cột của lệnh `INSERT`, cột đó và các giá trị tương ứng được tô sáng. Bấm
+  chuột phải để dùng các thao tác này.
 - Mật khẩu được lưu trong keyring của desktop (KWallet, GNOME Keyring hoặc KeePassXC, qua Secret Service), không nằm
   trong file kết nối. Nếu không có keyring, ứng dụng sẽ báo, và bấm Save lần thứ hai sẽ giữ mật khẩu trong file.
 
@@ -684,11 +697,13 @@ một chương trình native; không cần cài .NET. Build và cài từ mã ng
 | Ctrl+Shift+F | Định dạng phần đang chọn, hoặc cả script |
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+W | Truy vấn mới / mở / lưu / đóng |
 | Ctrl+R | Hiện hoặc ẩn kết quả |
-| Ctrl+Shift+R | Tải lại gợi ý |
-| Ctrl+C trong lưới | Sao chép các dòng đang chọn (dán được vào bảng tính) |
+| Ctrl+Shift+R | Tải lại gợi ý và màu kết nối |
+| Tab sau dấu `*` | Bung `SELECT *` thành danh sách cột |
+| F8 | Hiện hoặc ẩn danh sách đối tượng |
+| Ctrl+C trong lưới | Sao chép các dòng đang chọn (dán được vào bảng tính); thêm Shift để kèm tiêu đề cột |
 
 Tuỳ chọn được đọc từ `~/.config/sqlsense/settings.json`: các tên ở mục 2 đến 4 nằm dưới `"sqlSense"`, và
-`"app": { "maxRows": 100000 }` cho số dòng giữ lại của mỗi kết quả.
+`"app": { "maxRows": 100000, "objects": true }` cho số dòng giữ lại của mỗi kết quả và việc có hiện danh sách đối
+tượng khi khởi động hay không.
 
-Chỉ hỗ trợ đăng nhập SQL (và Kerberos cho xác thực Windows); Microsoft Entra ID chưa được hỗ trợ. Chức năng xuất
-dữ liệu của lưới kết quả và màu kết nối là của SSMS, không có trong SqlSense Studio.
+Chỉ hỗ trợ đăng nhập SQL (và Kerberos cho xác thực Windows); Microsoft Entra ID chưa được hỗ trợ.

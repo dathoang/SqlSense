@@ -675,6 +675,19 @@ one native program; .NET doesn't need to be installed. Build and install it from
 - **Connections…** adds, changes, tests and removes saved connections. The two lists
   in the toolbar choose the connection and the database of the query tab in front.
 - Each query tab keeps its own connection open, so temp tables and `USE` carry over from one run to the next.
+- **Results**: click a column header to sort (again to reverse, a third time for the server's order). Right-click the
+  grid to copy rows, copy them as an INSERT script, open the INSERT script in a new query, or save as Excel or CSV.
+  An export takes the selected rows when more than one is selected, otherwise all of them.
+- **Objects** (F8) lists the tables, views, procedures and functions of the database the query is in, from the same
+  metadata as the suggestions. Type to filter; pick an object to see its columns, parameters and indexes;
+  double-click writes its name at the caret. Right-click for **SELECT TOP 100** or **Script as ALTER** in a new query.
+- **Colour** paints the tab and the status bar of every query on this server, or on this database only, so production
+  is never mistaken for test. The rules are kept in `~/.config/sqlsense/connection-colors.txt`, in the format of
+  section 6 (`server[/database] = colour`, with `*` and `?` as wildcards).
+- In the editor: Tab right after a `*` in a select list expands it into the columns; picking a procedure, function,
+  view or trigger after `ALTER PROCEDURE` (and the like) in an empty batch loads its definition as an ALTER script;
+  with the caret on a column of an `INSERT`, the column and its values are highlighted. Right-click for the same
+  actions.
 - Passwords are stored in the desktop keyring (KWallet, GNOME Keyring or KeePassXC, through the Secret Service), not in
   the connections file. If no keyring is available the app says so, and a second Save keeps the password in the file.
 
@@ -686,11 +699,13 @@ one native program; .NET doesn't need to be installed. Build and install it from
 | Ctrl+Shift+F | Format the selection, or the whole script |
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+W | New query / open / save / close |
 | Ctrl+R | Show or hide the results |
-| Ctrl+Shift+R | Reload suggestions |
-| Ctrl+C in the grid | Copy the selected rows (paste into a spreadsheet) |
+| Ctrl+Shift+R | Reload suggestions and connection colours |
+| Tab after `*` | Expand `SELECT *` into the column list |
+| F8 | Show or hide the object list |
+| Ctrl+C in the grid | Copy the selected rows (paste into a spreadsheet); with Shift, with the headers |
 
 Options are read from `~/.config/sqlsense/settings.json`: the names of sections 2 to 4 under `"sqlSense"`, and
-`"app": { "maxRows": 100000 }` for the number of rows kept per result.
+`"app": { "maxRows": 100000, "objects": true }` for the number of rows kept per result and whether the object list
+is shown at start-up.
 
-Only SQL logins (and Kerberos for Windows authentication) are supported; Microsoft Entra ID is not yet. The results
-grid's export and connection colours belong to SSMS and are not in SqlSense Studio.
+Only SQL logins (and Kerberos for Windows authentication) are supported; Microsoft Entra ID is not yet.

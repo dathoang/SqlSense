@@ -332,10 +332,22 @@ namespace SqlSense.Data.Connections
                 {
                     var address = DBusAddress.Session;
                     if (string.IsNullOrEmpty(address)) throw new SecretStoreException("there is no desktop session bus, so no keyring");
-                    using (var bus = new DBusConnection(address))
+                    for (var attempt = 1; ; attempt++)
                     {
-                        await bus.ConnectAsync().AsTask().WaitAsync(CallTimeout).ConfigureAwait(false);
-                        return await work(bus).WaitAsync(PromptTimeout).ConfigureAwait(false);
+                        try
+                        {
+                            using (var bus = new DBusConnection(address))
+                            {
+                                await bus.ConnectAsync().AsTask().WaitAsync(CallTimeout).ConfigureAwait(false);
+                                return await work(bus).WaitAsync(PromptTimeout).ConfigureAwait(false);
+                            }
+                        }
+                        catch (DBusErrorReplyException ex) when (attempt < 4 && StillStarting(ex))
+                        {
+                            // A keyring daemon the bus has just started owns its name before it can answer: the
+                            // first calls find no such method or object. It is there a moment later.
+                            await Task.Delay(300 * attempt).ConfigureAwait(false);
+                        }
                     }
                 }).GetAwaiter().GetResult();
             }
@@ -358,6 +370,10 @@ namespace SqlSense.Data.Connections
                 throw new SecretStoreException("the keyring could not be reached: " + ex.Message, ex);
             }
         }
+
+        private static bool StillStarting(DBusErrorReplyException ex) =>
+            ex.ErrorName == "org.freedesktop.DBus.Error.UnknownMethod" || ex.ErrorName == "org.freedesktop.DBus.Error.UnknownObject"
+            || ex.ErrorName == "org.freedesktop.DBus.Error.UnknownInterface";
 
         private delegate void Body(ref MessageWriter writer);
 

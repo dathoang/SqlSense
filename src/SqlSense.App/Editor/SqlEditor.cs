@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -13,6 +14,8 @@ using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
 using AvaloniaEdit.Folding;
 using AvaloniaEdit.Highlighting;
+using AvaloniaEdit.Rendering;
+using SqlSense.App.Views;
 using SqlSense.Core.Analysis;
 using SqlSense.Core.Completion;
 using SqlSense.Core.Folding;
@@ -37,8 +40,13 @@ namespace SqlSense.App.Editor
         private readonly Func<int, DatabaseSchema> _schemaAt;
         private readonly FoldingManager _foldings;
         private readonly DispatcherTimer _foldTimer;
+        private readonly PairRenderer _pairs;
         private CompletionWindow _list;
         private bool _refreshQueued;
+        private readonly DispatcherTimer _pairTimer;
+
+        /// <summary>Past this size the INSERT highlight is off: it reads the batch the caret is in on every move.</summary>
+        private const int MaxPairsText = 400_000;
 
         protected override Type StyleKeyOverride => typeof(TextEditor);
 
@@ -48,8 +56,8 @@ namespace SqlSense.App.Editor
             _state = state;
             _schemaAt = schemaAt;
 
-            FontFamily = new FontFamily("Cascadia Code,JetBrains Mono,DejaVu Sans Mono,Consolas,Menlo,monospace");
-            FontSize = 13.5;
+            FontFamily = Ui.Mono;
+            FontSize = Ui.MonoSize;
             ShowLineNumbers = true;
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
@@ -70,12 +78,24 @@ namespace SqlSense.App.Editor
                 UpdateFoldings();
             };
 
+            _pairTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _pairTimer.Tick += (s, e) =>
+            {
+                _pairTimer.Stop();
+                UpdatePairs();
+            };
+            _pairs = new PairRenderer(this);
+            TextArea.TextView.BackgroundRenderers.Add(_pairs);
+            TextArea.Caret.PositionChanged += (s, e) => QueuePairs();
+            ContextMenu = BuildMenu();
+
             TextArea.TextEntered += OnTextEntered;
             TextChanged += (s, e) =>
             {
                 _foldTimer.Stop();
                 _foldTimer.Start();
                 if (_list != null) QueueRefresh();
+                QueuePairs();
             };
             AddHandler(KeyDownEvent, OnPreviewKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             PointerHover += OnHover;
@@ -122,6 +142,147 @@ namespace SqlSense.App.Editor
             {
                 ShowSuggestions(true);
                 e.Handled = true;
+            }
+            else if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && _list == null && SelectionLength == 0
+                     && SqlSenseSettings.Current.Enabled && SqlSenseSettings.Current.TabExpandsWildcard
+                     && CaretOffset > 0 && Document.GetCharAt(CaretOffset - 1) == '*' && ExpandWildcard(false))
+            {
+                e.Handled = true;
+            }
+        }
+
+        private ContextMenu BuildMenu()
+        {
+            var menu = new ContextMenu();
+            menu.Items.Add(MenuItem("Cut", "Ctrl+X", Cut));
+            menu.Items.Add(MenuItem("Copy", "Ctrl+C", Copy));
+            menu.Items.Add(MenuItem("Paste", "Ctrl+V", Paste));
+            menu.Items.Add(MenuItem("Select all", "Ctrl+A", SelectAll));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuItem("Format", "Ctrl+Shift+F", Format));
+            menu.Items.Add(MenuItem("Expand SELECT *  (Tab after the *)", null, () =>
+            {
+                if (!ExpandWildcard(true)) Status?.Invoke("No * to expand on this line, or its tables are not known (yet).");
+            }));
+            return menu;
+        }
+
+        private static MenuItem MenuItem(string header, string gesture, Action action)
+        {
+            var item = new MenuItem { Header = header };
+            // Shown next to the item only: the keys themselves are handled by the editor and the window.
+            if (gesture != null) item.InputGesture = KeyGesture.Parse(gesture);
+            item.Click += (s, e) => action();
+            return item;
+        }
+
+        // ------------------------------------------------------------------ SELECT *
+
+        /// <summary>
+        /// Replaces the * (or alias.*) before the caret with the column list. <paramref name="searchLine"/>: from the
+        /// menu, where the caret may be anywhere on the line; the first * on it that expands is taken.
+        /// </summary>
+        public bool ExpandWildcard(bool searchLine)
+        {
+            var text = Text;
+            var caret = Math.Min(CaretOffset, text.Length);
+            try
+            {
+                var schema = _schemaAt(caret);
+                if (schema == null) return false;
+                var newLine = LineBreakOf(text);
+                SqlSense.Core.Completion.TextEdit edit = null;
+                if (!searchLine) edit = StarExpander.TryExpand(text, caret, schema, newLine);
+                else
+                {
+                    var line = Document.GetLineByOffset(caret);
+                    for (var i = text.IndexOf('*', line.Offset); edit == null && i >= 0 && i < line.EndOffset; i = text.IndexOf('*', i + 1))
+                        edit = StarExpander.TryExpand(text, i + 1, schema, newLine);
+                }
+                if (edit == null) return false;
+                Document.Replace(edit.Start, edit.Length, edit.NewText);
+                CaretOffset = edit.Start + edit.NewText.Length;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Expanding * failed", ex);
+                return false;
+            }
+        }
+
+        // ------------------------------------------------------------------ INSERT pairs
+
+        /// <summary>Once the caret rests, not on every move.</summary>
+        private void QueuePairs()
+        {
+            _pairTimer.Stop();
+            _pairTimer.Start();
+        }
+
+        private void UpdatePairs()
+        {
+            var settings = SqlSenseSettings.Current;
+            List<(int Start, int Length)> ranges = null;
+            if (settings.Enabled && settings.HighlightInsertPairs && SelectionLength == 0 && Document.TextLength <= MaxPairsText)
+            {
+                try
+                {
+                    var text = Text;
+                    ranges = InsertPairs.Find(text, Math.Min(CaretOffset, text.Length));
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("INSERT pairs failed", ex);
+                }
+            }
+            if (_pairs.Set(ranges)) TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+        }
+
+        /// <summary>The column and value ranges highlighted now (an INSERT's column under the caret and its values).</summary>
+        internal IReadOnlyList<(int Start, int Length)> HighlightedPairs
+        {
+            get
+            {
+                UpdatePairs();
+                return _pairs.Ranges;
+            }
+        }
+
+        private sealed class PairRenderer : IBackgroundRenderer
+        {
+            private static readonly List<(int Start, int Length)> None = new List<(int, int)>();
+            private readonly SqlEditor _editor;
+
+            public PairRenderer(SqlEditor editor) => _editor = editor;
+
+            public List<(int Start, int Length)> Ranges { get; private set; } = None;
+            public KnownLayer Layer => KnownLayer.Background;
+
+            /// <summary>False when nothing changed, so the view isn't redrawn on every caret move.</summary>
+            public bool Set(List<(int Start, int Length)> ranges)
+            {
+                ranges = ranges ?? None;
+                if (ranges.Count == 0 && Ranges.Count == 0) return false;
+                if (ranges.SequenceEqual(Ranges)) return false;
+                Ranges = ranges;
+                return true;
+            }
+
+            public void Draw(TextView textView, DrawingContext drawingContext)
+            {
+                if (Ranges.Count == 0 || !textView.VisualLinesValid) return;
+                var dark = _editor.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+                var fill = new SolidColorBrush(dark ? Color.FromArgb(0x66, 0x7A, 0x6A, 0x1E) : Color.FromArgb(0x88, 0xFF, 0xE0, 0x82));
+                var length = textView.Document?.TextLength ?? 0;
+                foreach (var (start, count) in Ranges)
+                {
+                    if (start < 0 || count <= 0 || start + count > length) continue;
+                    var builder = new BackgroundGeometryBuilder { CornerRadius = 2, AlignToWholePixels = true };
+                    builder.AddSegment(textView, new TextSegment { StartOffset = start, Length = count });
+                    var geometry = builder.CreateGeometry();
+                    if (geometry != null) drawingContext.DrawGeometry(fill, null, geometry);
+                }
             }
         }
 
@@ -229,6 +390,61 @@ namespace SqlSense.App.Editor
             document.Replace(start, end - start, insert);
             CaretOffset = item.CaretOffset >= 0 && item.CaretOffset <= insert.Length ? start + item.CaretOffset : start + insert.Length;
             _state.History.Record(item);
+            if (item.ScriptRequest != null) _ = ScriptObjectAsync(item.ScriptRequest);
+        }
+
+        // ------------------------------------------------------------------ ALTER scripting
+
+        /// <summary>
+        /// Reads a module's definition (the object, and the offset in the script it is asked for); null when it has
+        /// none to read. Set by the host; it must not block.
+        /// </summary>
+        public Func<DbObject, int, Task<string>> LoadDefinition { get; set; }
+
+        /// <summary>
+        /// After an object is picked in "ALTER PROCEDURE |" (and FUNCTION/VIEW/TRIGGER): loads its definition in the
+        /// background and replaces the statement with it, CREATE turned into ALTER. The name is already in the editor,
+        /// so nothing waits; the script lands only if nothing was typed meanwhile, and Ctrl+Z goes back to the name.
+        /// </summary>
+        internal async Task ScriptObjectAsync(ObjectScriptRequest request)
+        {
+            var load = LoadDefinition;
+            var start = request.StatementStart;
+            var caret = CaretOffset;
+            if (load == null || start < 0 || start >= caret) return;
+            var document = Document;
+            var version = document.Version;
+            var name = request.Object.QualifiedName;
+            Status?.Invoke($"Scripting {name}…");
+            string definition;
+            try
+            {
+                definition = await load(request.Object, start);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Scripting " + name, ex);
+                Status?.Invoke($"Couldn't read the definition of {name}: {ex.Message}");
+                return;
+            }
+            var script = ModuleScript.Build(definition, request.Verb);
+            if (script == null)
+            {
+                Status?.Invoke($"{name} has no readable definition (CLR, encrypted, or no VIEW DEFINITION permission).");
+                return;
+            }
+            if (!ReferenceEquals(Document, document) || document.Version.CompareAge(version) != 0 || CaretOffset != caret)
+            {
+                Status?.Invoke($"The text changed while {name} was loading; its definition was not inserted.");
+                return;
+            }
+            // In the script's own line breaks, as Format does.
+            script = script.Replace("\r\n", "\n");
+            if (LineBreakOf(document.Text) == "\r\n") script = script.Replace("\n", "\r\n");
+            document.Replace(start, caret - start, script);
+            CaretOffset = start;
+            TextArea.Caret.BringCaretToView();
+            Status?.Invoke($"Scripted {name} as {request.Verb}.");
         }
 
         private sealed class Suggestion : ICompletionData
@@ -258,14 +474,14 @@ namespace SqlSense.App.Editor
                 var kind = new TextBlock
                 {
                     Text = KindLabel(_item.Kind),
-                    Opacity = 0.55,
-                    FontSize = 11,
-                    Margin = new Thickness(16, 0, 2, 0),
+                    Opacity = Ui.Faint,
+                    FontSize = Ui.Caption,
+                    Margin = new Thickness(Ui.Space4, 0, Ui.Space1, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                 };
                 DockPanel.SetDock(kind, Dock.Right);
                 row.Children.Add(kind);
-                row.Children.Add(new TextBlock { Text = FirstLine(_item.DisplayText), TextTrimming = TextTrimming.CharacterEllipsis });
+                row.Children.Add(new TextBlock { Text = FirstLine(_item.DisplayText), FontFamily = Ui.Mono, FontSize = Ui.MonoSize, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
                 return row;
             }
 
@@ -395,10 +611,10 @@ namespace SqlSense.App.Editor
             }
             if (info == null) return;
 
-            var panel = new StackPanel { Spacing = 4 };
-            panel.Children.Add(new TextBlock { Text = info.Title, FontWeight = FontWeight.SemiBold });
+            var panel = new StackPanel { Spacing = Ui.Space1 };
+            panel.Children.Add(new TextBlock { Text = info.Title, FontSize = Ui.Text, FontWeight = FontWeight.SemiBold });
             if (info.Lines.Count > 0)
-                panel.Children.Add(new TextBlock { Text = string.Join("\n", info.Lines.Take(40)), FontFamily = FontFamily, FontSize = 12 });
+                panel.Children.Add(new TextBlock { Text = string.Join("\n", info.Lines.Take(40)), FontFamily = Ui.Mono, FontSize = Ui.MonoSmall });
             ToolTip.SetTip(this, panel);
             ToolTip.SetIsOpen(this, true);
             e.Handled = true;

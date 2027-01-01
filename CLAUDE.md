@@ -73,7 +73,11 @@ choice, and points the selector guide ↔ guide. Published to https://dathoang.g
   nothing in it may need reflection: UI is built in C# (`Views/`, no XAML bindings; `App.axaml` only loads themes),
   JSON is `JsonNode` only, grid cells fill themselves from `object[]` rows (`ResultsView`). `Editor/SqlEditor` is
   AvaloniaEdit driven by Core (the list's own filtering is off; it is refilled from `CompletionEngine` on every
-  change). `Data/QuerySession` keeps one connection per tab and runs on a background thread; `Views/SelfCheck`
+  change). `Data/QuerySession` keeps one connection per tab and runs on a background thread;
+  `Data/ResultExport` + `ResultsView.GridView` sort (the grid's `Sorting` event is handled: its own sorting needs
+  reflection) and export through `Core/Export`; `Views/ObjectBrowser` is a flat, filtered list over the cached
+  `DatabaseSchema` (no tree: it must stay virtualized); connection colours are `AppState.ColorFor/SetColor` over
+  `Core/Connections/ConnectionColorRules` (file `connection-colors.txt` next to `connections.json`); `Views/SelfCheck`
   (`--screenshot file.png`) exercises a published build and writes a picture and a one-line report: run it after
   changing dependencies, since trimming problems only show in the AOT build. Tests: `tests/SqlSense.App.Tests`
   (Avalonia.Headless, xUnit v3).

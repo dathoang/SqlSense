@@ -29,10 +29,15 @@ namespace SqlSense.App.Views
             Editor = new SqlEditor(state, SchemaAt);
             Editor.Status += text => Status?.Invoke(text);
             Editor.TextChanged += (s, e) => Changed?.Invoke();
+            Editor.LoadDefinition = LoadDefinitionAsync;
+            _results.Status += text => Status?.Invoke(text);
+            _results.OpenScript += text => OpenScript?.Invoke(text);
 
+            Ui.Paint(this, BackgroundProperty, Ui.Surface);
             RowDefinitions = new RowDefinitions("*,Auto,0");
             Children.Add(Editor);
-            var splitter = new GridSplitter { Height = 5, ResizeDirection = GridResizeDirection.Rows, IsVisible = false };
+            var splitter = Ui.Splitter(false);
+            splitter.IsVisible = false;
             SetRow(splitter, 1);
             Children.Add(splitter);
             SetRow(_results, 2);
@@ -56,6 +61,12 @@ namespace SqlSense.App.Views
         /// <summary>Title, modified mark or running state changed.</summary>
         public event Action Changed;
         public event Action<string> Status;
+
+        /// <summary>Has the tab's header redrawn (its connection's colour changed).</summary>
+        public void RaiseChanged() => Changed?.Invoke();
+
+        /// <summary>A script to open as a new query (an INSERT script made from the results).</summary>
+        public event Action<string> OpenScript;
 
         public void UseConnection(string name)
         {
@@ -83,6 +94,29 @@ namespace SqlSense.App.Views
             var info = _session.Info;
             if (info == null || info.Unsupported != null) return null;
             return SchemaService.Get(info, ScriptText.DatabaseFromUse(Editor.Text, offset) ?? _session.Database);
+        }
+
+        /// <summary>The metadata the editor is using now (the database the caret is in); null while none is loaded.</summary>
+        public DatabaseSchema CurrentSchema => SchemaAt(Math.Min(Editor.CaretOffset, Editor.Text.Length));
+
+        /// <summary>
+        /// The definition of a module (procedure, function, view, trigger) in the database the script is in at
+        /// <paramref name="offset"/>; null when there is none to read. Everything that can wait runs in the background.
+        /// </summary>
+        public Task<string> LoadDefinitionAsync(DbObject obj, int offset) =>
+            LoadDefinitionAsync(obj, ScriptText.DatabaseFromUse(Editor.Text, Math.Min(offset, Editor.Text.Length)));
+
+        /// <summary>The definition of a module in <paramref name="database"/> (null: the tab's own).</summary>
+        public Task<string> LoadDefinitionAsync(DbObject obj, string database)
+        {
+            var info = _session.Info;
+            database = database ?? _session.Database;
+            if (info == null || info.Unsupported != null) return Task.FromResult<string>(null);
+            return Task.Run(() =>
+            {
+                var connectionString = SchemaService.ConnectionStringFor(info, database, out _);
+                return connectionString == null ? null : SchemaLoader.LoadDefinition(connectionString, obj.Schema, obj.Name);
+            });
         }
 
         private void Preload()
@@ -138,6 +172,7 @@ namespace SqlSense.App.Views
             }
             IsRunning = true;
             _results.Clear();
+            _results.Script = script;
             ShowResults(true);
             Changed?.Invoke();
             Status?.Invoke("Running…");

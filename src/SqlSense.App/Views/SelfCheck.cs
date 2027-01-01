@@ -46,7 +46,7 @@ namespace SqlSense.App.Views
                 tab.Editor.AcceptSelected();
                 var accepted = first != null && tab.Editor.Text.EndsWith(first, StringComparison.Ordinal);
 
-                var set = new ResultSet { Columns = new[] { "OrderId", "Customer", "Total", "Placed", "Note" }, RightAlign = new[] { true, false, true, false, false }, Total = 3 };
+                var set = new ResultSet { Columns = new[] { "OrderId", "Customer", "Total", "Placed", "Note" }, RightAlign = new[] { true, false, true, false, false }, Types = new[] { "int", "nvarchar", "money", "datetime", "nvarchar" }, Total = 3 };
                 set.Rows.Add(new object[] { 1, "Ann", 120.50m, new DateTime(2026, 3, 4), DBNull.Value });
                 set.Rows.Add(new object[] { 2, "Bartholomew", 99999.99m, new DateTime(2026, 3, 4, 5, 6, 7), "gift" });
                 set.Rows.Add(new object[] { 3, "Chi", 7m, new DateTime(2026, 12, 31), "line\nbreak" });
@@ -55,6 +55,27 @@ namespace SqlSense.App.Views
                 tab.Results.AddMessage("(3 rows)");
                 await Task.Delay(700);
 
+                // What the results menu does, on the natively compiled build: order by a column, a workbook, a script.
+                var view = tab.Results.ViewAt(0);
+                view.SortBy(2);
+                var sorted = view.Rows.Count == 3 && Equals(view.Rows[0][0], 3);
+                var workbook = Path.Combine(Path.GetTempPath(), "sqlsense-selfcheck-" + Environment.ProcessId + ".xlsx");
+                long xlsx;
+                try
+                {
+                    ResultExport.SaveXlsx(workbook, set, view.Rows);
+                    xlsx = new FileInfo(workbook).Length;
+                }
+                finally
+                {
+                    File.Delete(workbook);
+                }
+                var insert = ResultExport.InsertScript(set, view.Rows, "SELECT * FROM dbo.Orders", 0).Contains("INSERT INTO [dbo].[Orders]");
+                tab.Editor.Text += "\nINSERT INTO dbo.Orders (OrderId, Total) VALUES (1, 2)";
+                tab.Editor.CaretOffset = tab.Editor.Text.LastIndexOf("Total", StringComparison.Ordinal) + 1;
+                var pairs = tab.Editor.HighlightedPairs.Count;
+                await Task.Delay(300);
+
                 var size = new PixelSize((int)window.ClientSize.Width, (int)window.ClientSize.Height);
                 using (var bitmap = new RenderTargetBitmap(size))
                 {
@@ -62,7 +83,7 @@ namespace SqlSense.App.Views
                     bitmap.Save(path, new PngBitmapEncoderOptions());
                 }
                 var keyring = SqlSense.Data.Connections.SecretStore.Check() ?? "ok";
-                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} first={first} accepted={accepted} readyMs={started:0} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1}";
+                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} first={first} accepted={accepted} readyMs={started:0} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
             }
             catch (Exception ex)
             {

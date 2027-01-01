@@ -16,19 +16,19 @@ namespace SqlSense.App.Views
     internal sealed class ConnectionDialog : Window
     {
         private readonly AppState _state;
-        private readonly ListBox _list = new ListBox { Width = 190 };
-        private readonly TextBox _name = new TextBox { PlaceholderText = "dev" };
-        private readonly TextBox _server = new TextBox { PlaceholderText = "host or host,port" };
-        private readonly TextBox _database = new TextBox { PlaceholderText = "(login default)" };
-        private readonly ComboBox _auth = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        private readonly TextBox _user = new TextBox();
-        private readonly TextBox _password = new TextBox { PasswordChar = '•', PlaceholderText = "kept in the keyring" };
+        private readonly ListBox _list = Ui.List(new ListBox { Width = 192, FontSize = Ui.Text, CornerRadius = Ui.Radius, BorderThickness = new Thickness(1) });
+        private readonly TextBox _name = Ui.Field(new TextBox { PlaceholderText = "dev" });
+        private readonly TextBox _server = Ui.Field(new TextBox { PlaceholderText = "host or host,port" });
+        private readonly TextBox _database = Ui.Field(new TextBox { PlaceholderText = "(login default)" });
+        private readonly ComboBox _auth = Ui.Field(new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch });
+        private readonly TextBox _user = Ui.Field(new TextBox());
+        private readonly TextBox _password = Ui.Field(new TextBox { PasswordChar = '•', PlaceholderText = "kept in the keyring" });
         private readonly CheckBox _trust = new CheckBox { Content = "Trust the server certificate (local or self-signed servers)" };
         private readonly CheckBox _default = new CheckBox { Content = "Default connection" };
-        private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
-        private readonly Button _test = new Button { Content = "Test" };
-        private readonly Button _save = new Button { Content = "Save", IsDefault = true };
-        private readonly Button _remove = new Button { Content = "Remove" };
+        private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = Ui.Small, Opacity = Ui.Muted };
+        private readonly Button _test = Ui.DialogButton("Test");
+        private readonly Button _save = Ui.DialogButton("Save", primary: true);
+        private readonly Button _remove = Ui.DialogButton("Remove");
         private string _editing;
         private bool _plainAllowed;
         private SqlConnectionStringBuilder _extras = new SqlConnectionStringBuilder();
@@ -41,20 +41,23 @@ namespace SqlSense.App.Views
             _state = state;
             Title = "Connections";
             Width = 720;
-            Height = 430;
+            Height = 460;
+            Ui.Dialog(this);
+            Ui.Paint(_list, Border.BorderBrushProperty, Ui.Line);
+            _save.IsDefault = true;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             _auth.Items.Add("SQL Server login");
             _auth.Items.Add("Windows / Kerberos");
             _auth.SelectedIndex = 0;
             _auth.SelectionChanged += (s, e) => _user.IsEnabled = _password.IsEnabled = _auth.SelectedIndex == 0;
 
-            var form = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto"), Margin = new Thickness(14, 0, 0, 0) };
+            var form = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto"), Margin = new Thickness(Ui.Space4, 0, 0, 0) };
             void Row(int row, string label, Control control)
             {
                 var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetRow(text, row);
                 form.Children.Add(text);
-                control.Margin = new Thickness(0, 3);
+                control.Margin = new Thickness(0, Ui.Space1);
                 Grid.SetRow(control, row);
                 Grid.SetColumn(control, 1);
                 form.Children.Add(control);
@@ -69,15 +72,16 @@ namespace SqlSense.App.Views
             Row(7, "", _default);
             Grid.SetRow(_status, 8);
             Grid.SetColumnSpan(_status, 2);
-            _status.Margin = new Thickness(0, 8);
+            _status.Margin = new Thickness(0, Ui.Space2);
             form.Children.Add(_status);
 
             var save = _save;
-            var close = new Button { Content = "Close", IsCancel = true };
+            var close = Ui.DialogButton("Close");
+            close.IsCancel = true;
             save.Click += async (s, e) => await Guarded(SaveAsync);
             close.Click += (s, e) => Close();
             _test.Click += async (s, e) => await Guarded(TestAsync);
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Ui.Space2, HorizontalAlignment = HorizontalAlignment.Right };
             buttons.Children.Add(_test);
             buttons.Children.Add(save);
             buttons.Children.Add(close);
@@ -85,7 +89,7 @@ namespace SqlSense.App.Views
             Grid.SetColumnSpan(buttons, 2);
             form.Children.Add(buttons);
 
-            var add = new Button { Content = "New" };
+            var add = Ui.DialogButton("New");
             var remove = _remove;
             add.Click += (s, e) =>
             {
@@ -94,7 +98,7 @@ namespace SqlSense.App.Views
                 _name.Focus();
             };
             remove.Click += async (s, e) => await Guarded(RemoveAsync);
-            var listButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+            var listButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Ui.Space2, Margin = new Thickness(0, Ui.Space2, 0, 0) };
             listButtons.Children.Add(add);
             listButtons.Children.Add(remove);
             var left = new DockPanel();
@@ -106,7 +110,7 @@ namespace SqlSense.App.Views
                 if (_list.SelectedItem is string name) Show(name);
             };
 
-            var root = new DockPanel { Margin = new Thickness(14) };
+            var root = new DockPanel { Margin = new Thickness(Ui.Space4) };
             DockPanel.SetDock(left, Dock.Left);
             root.Children.Add(left);
             root.Children.Add(form);

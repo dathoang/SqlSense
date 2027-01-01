@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SqlSense.Core.Completion;
+using SqlSense.Core.Connections;
 using SqlSense.Data.Connections;
 using SqlSense.Diagnostics;
 using SqlSense.Schema;
@@ -54,6 +55,7 @@ namespace SqlSense.App
                 state.LoadWarning = ex.Message;
             }
             state.ReloadSettings();
+            state.ReloadColors();
             return state;
         }
 
@@ -155,7 +157,59 @@ namespace SqlSense.App
             var settings = SqlSenseSettings.FromJson(file?["sqlSense"] as JsonObject ?? file ?? new JsonObject());
             SqlSenseSettings.Update(settings);
             Snippets = settings.LoadSnippets();
-            if ((file?["app"] as JsonObject)?["maxRows"] is JsonValue v && v.TryGetValue(out int rows) && rows > 0) MaxRows = rows;
+            var app = file?["app"] as JsonObject;
+            if (app?["maxRows"] is JsonValue v && v.TryGetValue(out int rows) && rows > 0) MaxRows = rows;
+            if (app?["objects"] is JsonValue o && o.TryGetValue(out bool objects)) ShowObjects = objects;
+        }
+
+        // ------------------------------------------------------------------ connection colours
+
+        /// <summary>Next to connections.json: <c>server[/database] = colour</c> lines, the format SSMS's SqlSense uses.</summary>
+        public string ColorsPath => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(ConnectionsPath)) ?? ".", "connection-colors.txt");
+
+        public ConnectionColorRules Colors { get; private set; } = ConnectionColorRules.Empty;
+
+        /// <summary>Whether the object list is shown at start-up ("app": { "objects": false } hides it).</summary>
+        public bool ShowObjects { get; private set; } = true;
+
+        private const string ColorsHeader =
+            "# SqlSense Studio connection colours: the tab and the status bar of a query are painted by server and database.\n" +
+            "#\n" +
+            "#   server[/database] = colour\n" +
+            "#\n" +
+            "# * and ? are wildcards; matching ignores case. A rule that names a database wins over a server-only rule;\n" +
+            "# otherwise the first matching line wins. Colours: #RRGGBB, a name (Red, Orange, Green, ...) or none.\n";
+
+        public void ReloadColors()
+        {
+            try
+            {
+                Colors = File.Exists(ColorsPath) ? ConnectionColorRules.Parse(File.ReadAllText(ColorsPath)) : ConnectionColorRules.Empty;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Colors = ConnectionColorRules.Empty;
+                Log.Info("Connection colours not read: " + ex.Message);
+            }
+        }
+
+        /// <summary>The colour (ARGB) of a query on this server and database; null for none.</summary>
+        public uint? ColorFor(string server, string database) =>
+            string.IsNullOrEmpty(server) ? null : Colors.Find(server, database ?? "")?.Argb;
+
+        /// <summary>
+        /// Writes the colour of exactly this server (<paramref name="database"/> null) or server/database into the
+        /// file as it is now. <paramref name="argb"/> null writes "none"; <paramref name="remove"/> takes the line out.
+        /// </summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public void SetColor(string server, string database, uint? argb, bool remove = false)
+        {
+            var text = File.Exists(ColorsPath) ? File.ReadAllText(ColorsPath) : ColorsHeader;
+            text = remove ? ConnectionColorRules.RemoveRule(text, server, database) : ConnectionColorRules.SetRule(text, server, database, argb);
+            Directory.CreateDirectory(Path.GetDirectoryName(ColorsPath));
+            File.WriteAllText(ColorsPath, text);
+            Colors = ConnectionColorRules.Parse(text);
         }
 
         public IEnumerable<string> ConnectionNames => Connections.Connections.Keys;

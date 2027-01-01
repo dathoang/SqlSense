@@ -15,6 +15,9 @@ namespace SqlSense.App.Data
     {
         public string[] Columns;
         public bool[] RightAlign;
+
+        /// <summary>The server's type name per column ("nvarchar", "datetime2" …); null when not known.</summary>
+        public string[] Types;
         public readonly List<object[]> Rows = new List<object[]>();
 
         /// <summary>Rows the server returned; more than <see cref="Rows"/> when the row limit cut it short.</summary>
@@ -199,6 +202,7 @@ namespace SqlSense.App.Data
                         {
                             Columns = Enumerable.Range(0, count).Select(i => reader.GetName(i)).ToArray(),
                             RightAlign = Enumerable.Range(0, count).Select(i => ValueText.IsNumeric(reader.GetFieldType(i))).ToArray(),
+                            Types = Enumerable.Range(0, count).Select(i => reader.GetDataTypeName(i)).ToArray(),
                         };
                         while (reader.Read())
                         {
