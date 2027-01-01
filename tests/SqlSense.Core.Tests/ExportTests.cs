@@ -127,6 +127,102 @@ namespace SqlSense.Core.Tests
             }
         }
 
+        [Fact]
+        public void Xlsx_holds_a_sheet_per_table()
+        {
+            var first = Table(new[] { new ResultColumn("Id", "int"), new ResultColumn("Name", "nvarchar") }, new object[] { 1, "a" }, new object[] { 2, "b" });
+            var empty = Table(new ResultColumn[0]);
+            var third = Table(new[] { new ResultColumn("Total", "money") }, new object[] { 12.5m });
+
+            var ms = new MemoryStream();
+            XlsxWriter.Write(ms, new[] { first, empty, third }, new[] { "Orders", "It's [x]" });
+            ms.Position = 0;
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                XNamespace r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+                XNamespace ct = "http://schemas.openxmlformats.org/package/2006/content-types";
+                XNamespace rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+                // Every sheet is a part with a content type, and nothing else is in the package.
+                Assert.Equal(
+                    new[] { "[Content_Types].xml", "_rels/.rels", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet3.xml" },
+                    zip.Entries.Select(e => e.FullName).OrderBy(n => n, StringComparer.Ordinal));
+                var types = XDocument.Load(zip.GetEntry("[Content_Types].xml").Open());
+                Assert.Equal(
+                    new[] { "/xl/workbook.xml", "/xl/worksheets/sheet1.xml", "/xl/worksheets/sheet2.xml", "/xl/worksheets/sheet3.xml", "/xl/styles.xml" },
+                    types.Descendants(ct + "Override").Select(o => (string)o.Attribute("PartName")));
+                Assert.Equal(3, types.Descendants(ct + "Override").Count(o => ((string)o.Attribute("ContentType")).EndsWith("worksheet+xml")));
+
+                // Each sheet's r:id leads to its own part; the styles take the id after the last sheet.
+                var wb = XDocument.Load(zip.GetEntry("xl/workbook.xml").Open());
+                var sheets = wb.Descendants(ns + "sheet").ToList();
+                Assert.Equal(new[] { "Orders", "It's _x_", "Result 3" }, sheets.Select(s => (string)s.Attribute("name")));
+                Assert.Equal(new[] { "1", "2", "3" }, sheets.Select(s => (string)s.Attribute("sheetId")));
+                var rels = XDocument.Load(zip.GetEntry("xl/_rels/workbook.xml.rels").Open()).Descendants(rel + "Relationship")
+                    .ToDictionary(x => (string)x.Attribute("Id"), x => (string)x.Attribute("Target"));
+                Assert.Equal(4, rels.Count);
+                Assert.Equal(new[] { "worksheets/sheet1.xml", "worksheets/sheet2.xml", "worksheets/sheet3.xml" }, sheets.Select(s => rels[(string)s.Attribute(r + "id")]));
+                Assert.Equal("styles.xml", rels["rId4"]);
+
+                // The filter's defined name belongs to its sheet (by position); a sheet without columns has none.
+                var names = wb.Descendants(ns + "definedName").ToList();
+                Assert.All(names, n => Assert.Equal("_xlnm._FilterDatabase", (string)n.Attribute("name")));
+                Assert.Equal(new[] { "0", "2" }, names.Select(n => (string)n.Attribute("localSheetId")));
+                Assert.Equal(new[] { "'Orders'!$A$1:$B$3", "'Result 3'!$A$1:$A$2" }, names.Select(n => n.Value));
+
+                var sheet1 = XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml").Open());
+                Assert.Equal("A1:B3", (string)sheet1.Descendants(ns + "autoFilter").Single().Attribute("ref"));
+                Assert.Equal(3, sheet1.Descendants(ns + "row").Count());
+                var sheet2 = XDocument.Load(zip.GetEntry("xl/worksheets/sheet2.xml").Open());
+                Assert.Empty(sheet2.Descendants(ns + "autoFilter"));
+                Assert.Empty(sheet2.Descendants(ns + "row"));
+                var sheet3 = XDocument.Load(zip.GetEntry("xl/worksheets/sheet3.xml").Open());
+                Assert.Equal("A1:A2", (string)sheet3.Descendants(ns + "autoFilter").Single().Attribute("ref"));
+                Assert.Equal("12.5", sheet3.Descendants(ns + "row").Last().Descendants(ns + "v").Single().Value);
+            }
+        }
+
+        [Fact]
+        public void Xlsx_sheet_names_are_made_unique()
+        {
+            var table = Table(new[] { new ResultColumn("Id", "int") }, new object[] { 1 });
+            var ms = new MemoryStream();
+            var longName = new string('n', 40);
+            XlsxWriter.Write(ms, new[] { table, table, table, table, table }, new[] { "Data", "DATA", longName, longName, "Da:ta" });
+            ms.Position = 0;
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                var wb = XDocument.Load(zip.GetEntry("xl/workbook.xml").Open());
+                var names = wb.Descendants(ns + "sheet").Select(s => (string)s.Attribute("name")).ToList();
+                Assert.Equal(new[] { "Data", "DATA (2)", new string('n', 31), new string('n', 27) + " (2)", "Da_ta" }, names);
+                Assert.Equal(new[] { "'Data'!$A$1:$A$2", "'DATA (2)'!$A$1:$A$2" }, wb.Descendants(ns + "definedName").Take(2).Select(n => n.Value));
+            }
+            Assert.Throws<ArgumentException>(() => XlsxWriter.Write(new MemoryStream(), new ResultTable[0]));
+        }
+
+        [Fact]
+        public void Xlsx_of_one_table_is_the_same_through_either_entry_point()
+        {
+            var table = Table(new[] { new ResultColumn("Id", "int"), new ResultColumn("Name", "nvarchar") }, new object[] { 1, "a" });
+            var one = new MemoryStream();
+            XlsxWriter.Write(one, table);
+            var many = new MemoryStream();
+            XlsxWriter.Write(many, new[] { table });
+            one.Position = many.Position = 0;
+            using (var a = new ZipArchive(one, ZipArchiveMode.Read))
+            using (var b = new ZipArchive(many, ZipArchiveMode.Read))
+            {
+                Assert.Equal(a.Entries.Select(e => e.FullName), b.Entries.Select(e => e.FullName));
+                foreach (var entry in a.Entries)
+                    Assert.Equal(new StreamReader(entry.Open()).ReadToEnd(), new StreamReader(b.GetEntry(entry.FullName).Open()).ReadToEnd());
+                var workbook = new StreamReader(a.GetEntry("xl/workbook.xml").Open()).ReadToEnd();
+                Assert.Contains("<sheet name=\"Result\" sheetId=\"1\" r:id=\"rId1\"/>", workbook);
+                Assert.Contains("Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\"", new StreamReader(a.GetEntry("xl/_rels/workbook.xml.rels").Open()).ReadToEnd());
+            }
+        }
+
         [Theory]
         [InlineData(0, "A")]
         [InlineData(25, "Z")]

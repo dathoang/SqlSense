@@ -32,6 +32,7 @@ namespace SqlSense.App.Views
             Editor.LoadDefinition = LoadDefinitionAsync;
             _results.Status += text => Status?.Invoke(text);
             _results.OpenScript += text => OpenScript?.Invoke(text);
+            _results.SelectionSummaryChanged += text => SelectionSummary?.Invoke(text);
 
             Ui.Paint(this, BackgroundProperty, Ui.Surface);
             RowDefinitions = new RowDefinitions("*,Auto,0");
@@ -67,6 +68,9 @@ namespace SqlSense.App.Views
 
         /// <summary>A script to open as a new query (an INSERT script made from the results).</summary>
         public event Action<string> OpenScript;
+
+        /// <summary>"N rows selected" for the result in front, or empty: shown apart from <see cref="Status"/>.</summary>
+        public event Action<string> SelectionSummary;
 
         public void UseConnection(string name)
         {

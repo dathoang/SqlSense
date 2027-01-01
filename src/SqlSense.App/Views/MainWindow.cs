@@ -31,6 +31,7 @@ namespace SqlSense.App.Views
         private readonly Border _colorSwatch = Ui.Swatch(10);
         private readonly TextBlock _status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock _schema = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, Opacity = Ui.Muted, Margin = new Thickness(Ui.Space4, 0, 0, 0) };
+        private readonly TextBlock _selection = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, Opacity = Ui.Muted, Margin = new Thickness(Ui.Space4, 0, 0, 0) };
         private readonly TextBlock _position = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, Opacity = Ui.Muted, Margin = new Thickness(Ui.Space4, 0, 0, 0) };
         private readonly Border _statusBorder = new Border();
         private readonly ObjectBrowser _objects;
@@ -99,6 +100,8 @@ namespace SqlSense.App.Views
             DockPanel.SetDock(_schema, Dock.Right);
             statusBar.Children.Add(_position);
             statusBar.Children.Add(_schema);
+            DockPanel.SetDock(_selection, Dock.Right);
+            statusBar.Children.Add(_selection);
             statusBar.Children.Add(_status);
 
             // The connection's colour fills the inner border; the outer one draws the line above the bar.
@@ -373,7 +376,7 @@ namespace SqlSense.App.Views
             // Readable on any colour: dark text on light ones, light on dark.
             IBrush text = null;
             if (color is Color k) text = (0.299 * k.R + 0.587 * k.G + 0.114 * k.B) > 150 ? Brushes.Black : Brushes.White;
-            foreach (var block in new[] { _status, _schema, _position })
+            foreach (var block in new[] { _status, _schema, _selection, _position })
             {
                 if (text == null) block.ClearValue(TextBlock.ForegroundProperty);
                 else block.Foreground = text;
@@ -428,6 +431,10 @@ namespace SqlSense.App.Views
             tab.Changed += Refresh;
             tab.Status += text => _status.Text = text;
             tab.OpenScript += text => OpenScript(text);
+            tab.SelectionSummary += text =>
+            {
+                if (ReferenceEquals(Active, tab)) _selection.Text = text;
+            };
             tab.Editor.TextArea.Caret.PositionChanged += (s, e) =>
             {
                 if (ReferenceEquals(Active, tab)) RefreshObjects();
@@ -539,6 +546,7 @@ namespace SqlSense.App.Views
         private void SyncToolbar()
         {
             var tab = Active;
+            _selection.Text = tab?.Results.SelectionSummary ?? "";
             _syncing = true;
             _connections.SelectedItem = _connections.Items.OfType<string>().FirstOrDefault(n => string.Equals(n, tab?.ConnectionName, StringComparison.OrdinalIgnoreCase));
             var database = tab?.Database;

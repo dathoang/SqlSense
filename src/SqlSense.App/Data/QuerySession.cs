@@ -311,6 +311,16 @@ namespace SqlSense.App.Data
             return text.IndexOfAny(LineBreaks) < 0 ? text : text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
         }
 
+        /// <summary>
+        /// Whether <see cref="ForCell"/> of the value contains the text, case ignored. Text that a cell shows as it
+        /// is (the usual case) is searched in place: a filter looks at every cell of a result.
+        /// </summary>
+        public static bool CellContains(object value, string text)
+        {
+            var shown = value is string s && s.Length <= 300 && s.IndexOfAny(LineBreaks) < 0 ? s : ForCell(value);
+            return shown.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static readonly char[] LineBreaks = { '\r', '\n' };
     }
 }
