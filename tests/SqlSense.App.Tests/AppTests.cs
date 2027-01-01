@@ -87,7 +87,9 @@ namespace SqlSense.App.Tests
             // headless platform never says so itself, so its "deactivated" callback (not public) is called here.
             var (window, editor) = Shown();
             var platform = window.PlatformImpl;
-            var deactivated = (Action)platform.GetType().GetProperty("Deactivated").GetValue(platform);
+            var callback = platform.GetType().GetProperty("Deactivated");
+            Assert.True(callback != null, "Avalonia.Headless no longer has a Deactivated property on its window: this test needs another way to take the focus away.");
+            var deactivated = (Action)callback.GetValue(platform);
             var stealing = true;
             void Steal()
             {
@@ -96,8 +98,10 @@ namespace SqlSense.App.Tests
                 Dispatcher.UIThread.Post(Steal, DispatcherPriority.Background);
             }
             Dispatcher.UIThread.Post(Steal, DispatcherPriority.Background);
-            var (count, first, list) = await SelfCheck.SuggestionsAsync(window, editor, null);
-            stealing = false;
+            int count;
+            string first, list;
+            try { (count, first, list) = await SelfCheck.SuggestionsAsync(window, editor, null); }
+            finally { stealing = false; }
             // What the engine offered is still reported: the list was not empty, it was closed.
             Assert.Equal((1, "SELECT", "lostfocus"), (count, first, list));
             Assert.Null(editor.OpenSuggestions);

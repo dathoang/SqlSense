@@ -36,8 +36,9 @@ namespace SqlSense.App.Views
                 var (suggestions, first, list) = await SuggestionsAsync(window, tab.Editor, path + ".list.png");
                 // Until the list was there to be used (or given up on).
                 var started = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
-                // Accepting needs no picture, so no waiting: a list that was closed meanwhile is opened again here.
-                if (suggestions > 0 && tab.Editor.OpenSuggestions == null) tab.Editor.ShowSuggestions(true);
+                // Accepting needs no picture, so no waiting: a list the lost focus closed is opened again here. One
+                // that something else closed is not: that is a fault, and "accepted" must say so.
+                if (suggestions > 0 && list == "lostfocus" && tab.Editor.OpenSuggestions == null) tab.Editor.ShowSuggestions(true);
                 tab.Editor.AcceptSelected();
                 var accepted = first != null && tab.Editor.Text.EndsWith(first, StringComparison.Ordinal);
                 MemoryReport.Mark("suggestions");
@@ -84,7 +85,11 @@ namespace SqlSense.App.Views
                 // SQLSENSE_SELFCHECK_MEMORY=1 (or "steps"): where the memory is, in <picture>.mem.txt (see MemoryReport).
                 var memory = Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_MEMORY");
                 if (memory == "1" || memory == "steps") File.WriteAllText(path + ".mem.txt", MemoryReport.Build());
-                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} list={list} first={first} accepted={accepted} readyMs={started:0} rendering={RenderingMode(Environment.GetEnvironmentVariable("SQLSENSE_RENDERING"))} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
+                // What the window was started with (Program.Rendering): the memory figure depends on it.
+                var rendering = RenderingSetting.Applies
+                    ? RenderingSetting.Effective(Environment.GetEnvironmentVariable(RenderingSetting.EnvironmentVariable), RenderingSetting.InFile(() => SettingsFile.DefaultPath))
+                    : RenderingSetting.Auto;
+                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} list={list} first={first} accepted={accepted} readyMs={started:0} rendering={rendering} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
             }
             catch (Exception ex)
             {
@@ -123,6 +128,8 @@ namespace SqlSense.App.Views
             window.Deactivated += lostFocus;
             try
             {
+                // No picture of an earlier run next to a report that says the list was not shown.
+                if (picture != null) try { File.Delete(picture); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 var count = 0;
                 string first = null;
                 var list = "empty";
@@ -173,16 +180,6 @@ namespace SqlSense.App.Views
                 await Task.Delay(15);
             }
             return true;
-        }
-
-        /// <summary>
-        /// How the window was asked to be drawn, for the report (the memory figure depends on it): what
-        /// SQLSENSE_RENDERING names (software, glx, egl, vulkan or auto, in any case), and "auto" for anything else.
-        /// </summary>
-        internal static string RenderingMode(string text)
-        {
-            var mode = (text ?? "").Trim().ToLowerInvariant();
-            return mode == "software" || mode == "glx" || mode == "egl" || mode == "vulkan" ? mode : "auto";
         }
 
         /// <summary>Digits only, above zero, ten minutes at most; anything else is no wait (0).</summary>

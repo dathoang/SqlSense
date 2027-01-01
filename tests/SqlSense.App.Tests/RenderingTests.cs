@@ -44,20 +44,6 @@ namespace SqlSense.App.Tests
         {
             Assert.Equal(expected, SqlSense.App.Views.SelfCheck.HoldMilliseconds(text));
         }
-
-        [Theory]
-        [InlineData("software", "software")]
-        [InlineData("GLX", "glx")]
-        [InlineData("egl", "egl")]
-        [InlineData("vulkan", "vulkan")]
-        [InlineData("auto", "auto")]
-        [InlineData("opengl", "auto")]
-        [InlineData("", "auto")]
-        [InlineData(null, "auto")]
-        public void The_self_check_reports_the_rendering_asked_for(string text, string expected)
-        {
-            Assert.Equal(expected, SqlSense.App.Views.SelfCheck.RenderingMode(text));
-        }
     }
 
     public class RenderingSettingTests
