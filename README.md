@@ -136,22 +136,11 @@ Manual install: `VSIXInstaller.exe /instanceIds:<id> SqlSense.vsix` from SSMS's 
 **Turn off SSMS's built-in IntelliSense** so two lists don't open at once. SqlSense does this by default
 (Options › SqlSense › General); otherwise Tools › Options › Text Editor › Transact-SQL › IntelliSense.
 
-## Linux, macOS and other editors
+## Linux and macOS: SqlSense Studio
 
-The same engine runs outside SSMS as a language server, `sqlsense-ls` (`src/SqlSense.LanguageServer`), with a
-[Zed](https://zed.dev) extension that starts it (`src/SqlSense.Zed`): suggestions, formatter, folding, hover, INSERT
-highlights and `SELECT *` expansion, against connections named in the editor's settings. Setup and options:
-[src/SqlSense.Zed/README.md](src/SqlSense.Zed/README.md).
-
-```sh
-deploy/Build-LanguageServer.sh --install     # tests, self-contained build in dist/, link in ~/.local/bin
-```
-
-### SqlSense Studio (desktop app)
-
-`src/SqlSense.App` is a small query tool of its own for Linux, macOS and Windows (Avalonia, published as Native AOT:
+The same engine runs outside SSMS in `src/SqlSense.App`, a small query tool of its own for Linux, macOS and Windows (Avalonia, published as Native AOT:
 one native executable, no .NET to install): a connection manager, a T-SQL editor with the same suggestions, formatter,
-folding and quick info, and a results grid. It shares its saved connections with `sqlsense-ls`; passwords are kept in
+folding and quick info, and a results grid. Passwords are kept in
 the desktop keyring (Secret Service: KWallet, GNOME Keyring, KeePassXC), not in the connections file.
 
 ```sh
@@ -188,10 +177,10 @@ Windows path-length failures; otherwise output is in the usual bin/obj folders.
 |---|---|
 | `src/SqlSense.Core` | Host-independent engine (netstandard2.0): lexer wrapper, statement/scope analysis, completion engine and generators, snippets, formatter. Fully unit tested. |
 | `src/SqlSense.Vsix` | SSMS 22 shell: package + options + menu, `IVsTextView` command filter, legacy completion source/set, schema loader, SSMS connection bridge. |
-| `src/SqlSense.LanguageServer` | Language Server Protocol host for the engine (net10.0, any OS): JSON-RPC over stdio, document store, settings, named connections. Compiles the VSIX's `SchemaLoader`/`SchemaService` sources against Microsoft.Data.SqlClient. |
-| `src/SqlSense.Zed` | Zed extension (Rust → WebAssembly) that starts the language server for SQL files. |
-| `deploy` | `Build-LanguageServer.sh` (language server build + install), `Build-Package.ps1` (release build + zip), `package/` (Install/Uninstall scripts shipped to users), the user guide. |
-| `tests/SqlSense.LanguageServer.Tests` | xUnit tests that drive the language server over in-memory pipes with the engine tests' fake database. |
+| `src/SqlSense.Data` | What hosts outside SSMS share (net10.0): the metadata loader and cache (linked from the VSIX), saved connections, keyring, settings. |
+| `src/SqlSense.App` | SqlSense Studio: Avalonia desktop query tool, published as Native AOT. |
+| `deploy` | `Build-App.sh` (SqlSense Studio build + install), `Build-Package.ps1` (release build + zip), `package/` (Install/Uninstall scripts shipped to users), the user guide. |
+| `tests/SqlSense.Data.Tests`, `tests/SqlSense.App.Tests` | xUnit tests for the shared library (connections, keyring, encodings, settings) and the app (headless Avalonia). |
 | `tests/SqlSense.Core.Tests` | xUnit tests (context detection, completion, generators, ALTER scripting, formatter golden files, idempotence and token-safety, connection color rules, export). |
 
 ### How it maps to SQL Prompt's design

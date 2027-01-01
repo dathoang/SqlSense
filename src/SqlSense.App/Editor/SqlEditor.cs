@@ -27,7 +27,7 @@ namespace SqlSense.App.Editor
 {
     /// <summary>
     /// The T-SQL editor: AvaloniaEdit driven by the SqlSense engine. The engine ranks the suggestions (the list's own
-    /// filtering is off and the list is rebuilt on every change), exactly as in SSMS and the language server.
+    /// filtering is off and the list is rebuilt on every change), exactly as in SSMS.
     /// </summary>
     internal sealed class SqlEditor : TextEditor
     {

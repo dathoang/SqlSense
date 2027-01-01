@@ -40,6 +40,7 @@ fi
 
 if $tests; then
   dotnet test "$root/tests/SqlSense.Core.Tests" --nologo -v quiet
+  dotnet test "$root/tests/SqlSense.Data.Tests" --nologo -v quiet
   dotnet test "$root/tests/SqlSense.App.Tests" --nologo -v quiet
 fi
 

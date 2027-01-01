@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
+    <RootNamespace>SqlSense.Data.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
@@ -10,8 +12,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\SqlSense.LanguageServer\SqlSense.LanguageServer.csproj" />
-    <!-- The fake database the engine tests use. -->
-    <Compile Include="..\SqlSense.Core.Tests\TestSchema.cs" Link="TestSchema.cs" />
+    <ProjectReference Include="..\..\src\SqlSense.Data\SqlSense.Data.csproj" />
   </ItemGroup>
 </Project>

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using SqlSense.Data.Connections;
 
-namespace SqlSense.LanguageServer.Tests
+namespace SqlSense.Data.Tests
 {
     /// <summary>The tests' keyring: in memory, installed before any test runs, so none ever touches the real one.</summary>
     internal sealed class FakeKeyring : ISecretStore

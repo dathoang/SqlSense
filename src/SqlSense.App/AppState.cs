@@ -13,7 +13,7 @@ using SqlSense.Settings;
 namespace SqlSense.App
 {
     /// <summary>
-    /// What the windows share: the saved connections (the same file the language server uses), the settings, the
+    /// What the windows share: the saved connections, the settings, the
     /// snippets and the list of recently picked suggestions.
     /// </summary>
     internal sealed class AppState
@@ -100,7 +100,7 @@ namespace SqlSense.App
             return result;
         }
 
-        /// <summary>Reads connections.json again: another program (sqlsense-ls) may have changed it. False when it can't be read.</summary>
+        /// <summary>Reads connections.json again: another program may have changed it. False when it can't be read.</summary>
         public bool ReloadConnections()
         {
             try

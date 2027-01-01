@@ -5,7 +5,7 @@ namespace SqlSense.Core.Completion
 {
     /// <summary>
     /// Decides whether a typed character should open the suggestion list by itself. Hosts whose editor asks for
-    /// suggestions on trigger characters (the language server) call this; Ctrl+Space never needs it.
+    /// suggestions as the user types (SqlSense Studio) call this; Ctrl+Space never needs it.
     /// </summary>
     public static class CompletionTrigger
     {

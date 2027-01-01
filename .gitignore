@@ -2,10 +2,6 @@ bin/
 obj/
 dist/
 .artifacts/
-# Zed builds a dev extension in place.
-src/SqlSense.Zed/target/
-src/SqlSense.Zed/grammars/
-src/SqlSense.Zed/*.wasm
 .vs/
 *.user
 TestResults/

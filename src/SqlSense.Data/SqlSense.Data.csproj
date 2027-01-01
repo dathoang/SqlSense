@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- What every host outside SSMS shares: SQL Server metadata loading and its cache, saved connections, settings.
-       Used by the language server (SqlSense.LanguageServer) and the desktop app (SqlSense.App). -->
+       Used by the desktop app (SqlSense.App); kept apart from it so it is tested without a UI. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -23,8 +23,7 @@
     <Compile Include="..\SqlSense.Vsix\Schema\SchemaService.cs" Link="Schema\SchemaService.cs" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="sqlsense-ls" />
-    <InternalsVisibleTo Include="SqlSense.LanguageServer.Tests" />
+    <InternalsVisibleTo Include="SqlSense.Data.Tests" />
     <InternalsVisibleTo Include="SqlSense.App" />
     <InternalsVisibleTo Include="SqlSense.App.Tests" />
   </ItemGroup>

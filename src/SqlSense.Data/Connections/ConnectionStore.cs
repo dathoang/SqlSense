@@ -9,7 +9,7 @@ namespace SqlSense.Data.Connections
 {
     /// <summary>
     /// The user's saved connections: a JSON file in the user's configuration folder, written by
-    /// "sqlsense-ls connection …" and read by the server. It can hold passwords, so it is created readable by its
+    /// SqlSense Studio's connection dialog. It can hold passwords, so it is created readable by its
     /// owner only; a password can instead be left in an environment variable and referenced as ${env:NAME}.
     /// </summary>
     internal sealed class ConnectionStore
@@ -86,53 +86,6 @@ namespace SqlSense.Data.Connections
             using (var writer = new StreamWriter(temp, options))
                 writer.Write(root.ToJsonString(Indented) + Environment.NewLine);
             File.Move(temp, FilePath, overwrite: true);
-        }
-    }
-
-    /// <summary>The store as the server sees it: re-read when the file changes, checked at most every two seconds.</summary>
-    internal sealed class ConnectionStoreWatcher
-    {
-        private readonly string _path;
-        private readonly object _lock = new object();
-        private ConnectionStore _store;
-        private DateTime _stamp;
-        private DateTime _checkedUtc;
-
-        public ConnectionStoreWatcher(string path)
-        {
-            _path = path;
-            _store = new ConnectionStore(path);
-        }
-
-        public string FilePath => _path;
-
-        /// <summary>Set when the file could not be read; the previous contents stay in use.</summary>
-        public string Error { get; private set; }
-
-        public ConnectionStore Current
-        {
-            get
-            {
-                lock (_lock)
-                {
-                    var now = DateTime.UtcNow;
-                    if (now - _checkedUtc < TimeSpan.FromSeconds(2)) return _store;
-                    _checkedUtc = now;
-                    try
-                    {
-                        var stamp = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : DateTime.MinValue;
-                        if (stamp == _stamp) return _store;
-                        _store = ConnectionStore.Load(_path);
-                        _stamp = stamp;
-                        Error = null;
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
-                    {
-                        Error = ex.Message;
-                    }
-                    return _store;
-                }
-            }
         }
     }
 }

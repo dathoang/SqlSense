@@ -663,51 +663,16 @@ the old version installed will refuse to install over it.
 
 ---
 
-## 9. Linux, macOS and other editors (Zed)
+## 9. Linux and macOS: SqlSense Studio
 
-SSMS runs only on Windows. On Linux and macOS the same SqlSense engine runs as a language server, `sqlsense-ls`, for
-editors that speak the Language Server Protocol; the repository includes an extension for the **Zed** editor.
-
-What works there: suggestions (tables, columns, JOIN conditions, INSERT and EXEC templates, snippets, ALTER scripting),
-formatting with the same options, code folding, hover information, INSERT column/value highlighting and expanding
-`SELECT *`. Queries run with `sqlsense-ls run` (bound to F5), which prints results as text in the editor's terminal.
-What doesn't exist there: the results grid with its export, and connection colours, which belong to SSMS.
-
-Setup, in short (details in `src/SqlSense.Zed/README.md` in the repository):
-
-1. Build and install the server: `deploy/Build-LanguageServer.sh --install` (needs the .NET 10 SDK).
-2. In Zed install the **SQL** extension, then **Install Dev Extension** and choose the folder `src/SqlSense.Zed`.
-3. Save a connection with `sqlsense-ls connection add` in a terminal (it asks for server, database and login), or
-   name your connections in Zed's settings:
-
-```json
-"lsp": {
-  "sqlsense": {
-    "settings": {
-      "sqlSense": {
-        "connections": {
-          "dev": "Server=localhost,1433;Database=Shop;User Id=sa;Password=${env:SHOP_DEV_PASSWORD};TrustServerCertificate=true"
-        },
-        "connection": "dev"
-      }
-    }
-  }
-}
-```
-
-- `${env:NAME}` reads the password from an environment variable, so it isn't written in the settings file.
-- A file can choose another connection with a first-line comment: `-- sqlsense: prod`.
-- The options of sections 2 to 4 have the same names under `sqlSense` (`suggestions`, `formatting`, `general`).
-- Only SQL logins (and Kerberos for Windows authentication) are supported; Microsoft Entra ID is not yet.
-
-### 9.1 SqlSense Studio (desktop app)
+SSMS runs only on Windows. On Linux and macOS the same SqlSense engine comes as a desktop program of its own.
 
 SqlSense Studio is a small query tool of its own for Linux, macOS and Windows, for when no SSMS is available: saved
 connections, a T-SQL editor with SqlSense's suggestions, formatter, folding and quick info, and a results grid. It is
 one native program; .NET doesn't need to be installed. Build and install it from the source with
 `deploy/Build-App.sh --install`, then start **SqlSense Studio** from the applications menu or run `sqlsense-studio`.
 
-- **Connections…** adds, changes, tests and removes saved connections (the same ones `sqlsense-ls` uses). The two lists
+- **Connections…** adds, changes, tests and removes saved connections. The two lists
   in the toolbar choose the connection and the database of the query tab in front.
 - Each query tab keeps its own connection open, so temp tables and `USE` carry over from one run to the next.
 - Passwords are stored in the desktop keyring (KWallet, GNOME Keyring or KeePassXC, through the Secret Service), not in
@@ -726,3 +691,6 @@ one native program; .NET doesn't need to be installed. Build and install it from
 
 Options are read from `~/.config/sqlsense/settings.json`: the names of sections 2 to 4 under `"sqlSense"`, and
 `"app": { "maxRows": 100000 }` for the number of rows kept per result.
+
+Only SQL logins (and Kerberos for Windows authentication) are supported; Microsoft Entra ID is not yet. The results
+grid's export and connection colours belong to SSMS and are not in SqlSense Studio.

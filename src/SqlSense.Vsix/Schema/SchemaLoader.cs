@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 #if NET
-using Microsoft.Data.SqlClient; // the language server (src/SqlSense.LanguageServer) compiles this file too
+using Microsoft.Data.SqlClient; // src/SqlSense.Data compiles this file too
 #else
 using System.Data.SqlClient;
 #endif

@@ -112,7 +112,7 @@ namespace SqlSense.App.Views
             root.Children.Add(form);
             Content = root;
 
-            // As the file is now: sqlsense-ls may have added or changed connections since the app started.
+            // As the file is now: another window or program may have changed connections since the app started.
             state.ReloadConnections();
             FillList(state.DefaultConnectionName);
             if (_list.SelectedItem == null) Show(null);

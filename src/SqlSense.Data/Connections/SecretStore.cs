@@ -211,7 +211,7 @@ namespace SqlSense.Data.Connections
 
         /// <summary>
         /// Remembers what was read for a minute, so a connection isn't a D-Bus call every time, yet a password changed
-        /// by another program (the other of sqlsense-ls and the app) is picked up without a restart. Misses and
+        /// by another program is picked up without a restart. Misses and
         /// failures are not remembered.
         /// </summary>
         private sealed class CachedSecrets : ISecretStore

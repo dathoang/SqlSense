@@ -28,12 +28,6 @@ namespace SqlSense.Settings
         public int SchemaCacheMinutes { get; set; } = 30;
         public string SnippetsFolder { get; set; } = DefaultSnippetsFolder;
 
-        /// <summary>Connection strings by name ("connections"), for clients that can't tell the server a document's connection.</summary>
-        public Dictionary<string, string> Connections { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>Name in <see cref="Connections"/> used by documents that don't pick one ("connection").</summary>
-        public string DefaultConnection { get; set; }
-
         public CompletionOptions Completion { get; set; } = new CompletionOptions();
         public FormatOptions Format { get; set; } = new FormatOptions();
 
@@ -123,11 +117,6 @@ namespace SqlSense.Settings
                     CollapseDdlShorterThan = Math.Max(0, Get(collapse, "ddlShorterThan", 0)),
                 },
             };
-            settings.DefaultConnection = Get(root, "connection", null);
-            if (root?["connections"] is JsonObject connections)
-                foreach (var pair in connections)
-                    if (pair.Value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
-                        settings.Connections[pair.Key] = v.GetValue<string>();
             return settings;
         }
 
