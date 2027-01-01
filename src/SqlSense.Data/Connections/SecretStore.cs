@@ -9,7 +9,12 @@ using Tmds.DBus.Protocol;
 
 namespace SqlSense.Data.Connections
 {
-    /// <summary>Where passwords are kept: the desktop's keyring, so connections.json holds none.</summary>
+    /// <summary>
+    /// Where passwords are kept: the desktop's keyring, so connections.json holds none. One implementation per system
+    /// (<see cref="SecretService"/>, <see cref="WindowsCredentials"/>, <see cref="MacKeychain"/>) and the tests' fake.
+    /// Names ignore case. A failure is a <see cref="SecretStoreException"/>; <see cref="SecretStore.Check"/> tries
+    /// all three calls.
+    /// </summary>
     internal interface ISecretStore
     {
         /// <summary>The password saved for a connection, or null when there is none.</summary>
@@ -32,8 +37,22 @@ namespace SqlSense.Data.Connections
     {
         private static readonly Regex Reference = new Regex(@"^\$\{keyring:(?<name>[^}]+)\}$", RegexOptions.CultureInvariant);
 
-        /// <summary>The platform's keyring; null where there is none yet (Windows, macOS). Tests replace it.</summary>
-        public static ISecretStore Default { get; set; } = OperatingSystem.IsLinux() ? new CachedSecrets(new SecretService()) : null;
+        /// <summary>The platform's keyring; null where there is none. Tests replace it.</summary>
+        public static ISecretStore Default { get; set; } = Cached(Platform());
+
+        /// <summary>
+        /// This system's keyring, or null where none is supported: the Secret Service on Linux, Credential Manager on
+        /// Windows, the login Keychain on macOS. Only makes the object; nothing is called until it is used.
+        /// </summary>
+        internal static ISecretStore Platform()
+        {
+            if (OperatingSystem.IsLinux()) return new SecretService();
+            if (OperatingSystem.IsWindows()) return new WindowsCredentials();
+            if (OperatingSystem.IsMacOS()) return new MacKeychain();
+            return null;
+        }
+
+        private static ISecretStore Cached(ISecretStore store) => store == null ? null : new CachedSecrets(store);
 
         public static string ReferenceTo(string name) => "${keyring:" + name + "}";
 
@@ -207,10 +226,10 @@ namespace SqlSense.Data.Connections
         }
 
         private static ISecretStore Require() =>
-            Default ?? throw new SecretStoreException("no keyring is supported on this system yet");
+            Default ?? throw new SecretStoreException("no keyring is supported on this system");
 
         /// <summary>
-        /// Remembers what was read for a minute, so a connection isn't a D-Bus call every time, yet a password changed
+        /// Remembers what was read for a minute, so a connection isn't a keyring call every time, yet a password changed
         /// by another program is picked up without a restart. Misses and
         /// failures are not remembered.
         /// </summary>
