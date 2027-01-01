@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using SqlSense.Core.Completion;
+using SqlSense.Core.Language;
 using SqlSense.Core.Schema;
 
 namespace SqlSense.Core.Scripting
@@ -40,25 +41,39 @@ namespace SqlSense.Core.Scripting
         private static string Plain(string text) => (text ?? "").Replace('\r', ' ').Replace('\n', ' ');
 
         /// <summary>
-        /// A column's or parameter's type as written in a declaration. The metadata has the type's name without
-        /// its schema; a name that isn't a plain word (an alias type called [my type]) is bracketed.
+        /// A column's or parameter's type as written in a declaration: a built-in type as the metadata has it
+        /// (nvarchar(100)), any other in brackets, with its schema when the metadata has that: a user-defined
+        /// type can be called Key or [my type], and lives in a schema.
         /// </summary>
-        private static string TypeOf(string dataType)
+        private static string TypeOf(string dataType, string typeSchema)
         {
             var type = (dataType ?? "").Trim();
             if (type.Length == 0) return "sql_variant";
+            if (!string.IsNullOrEmpty(typeSchema)) return Bracket(typeSchema) + "." + Bracket(type);
+            return IsBuiltIn(type) ? type : Bracket(type);
+        }
+
+        private static bool IsBuiltIn(string type)
+        {
             var paren = type.IndexOf('(');
             var word = paren > 0 && type.EndsWith(")", StringComparison.Ordinal) ? type.Substring(0, paren) : type;
-            var plain = (char.IsLetter(word[0]) || word[0] == '_') && word.All(c => char.IsLetterOrDigit(c) || c == '_');
-            return plain ? type : Bracket(type);
+            return SqlVocabulary.DataTypes.Contains(word) && !Ci.Equals(word, "table");
         }
+
+        /// <summary>A vector column whose dimensions the metadata doesn't have can't be declared.</summary>
+        private static bool LacksDimensions(DbColumn column) =>
+            string.IsNullOrEmpty(column.TypeSchema) && Ci.Equals((column.DataType ?? "").Trim(), "vector");
 
         private static bool IsRowVersion(DbColumn column) =>
             Ci.Equals(column.DataType, "timestamp") || Ci.Equals(column.DataType, "rowversion");
 
-        /// <summary>Columns an INSERT or UPDATE can give a value: not identity, computed or rowversion.</summary>
+        /// <summary>
+        /// Columns an INSERT or UPDATE can give a value: not identity, computed, rowversion or GENERATED ALWAYS,
+        /// and not hidden ones, which are the server's own.
+        /// </summary>
         private static List<DbColumn> Writable(DbObject table) =>
-            table.Columns.Where(c => !c.IsIdentity && !c.IsComputed && !IsRowVersion(c)).OrderBy(c => c.Ordinal).ToList();
+            table.Columns.Where(c => !c.IsIdentity && !c.IsComputed && !IsRowVersion(c) && !c.IsGeneratedAlways && !c.IsHidden)
+                .OrderBy(c => c.Ordinal).ToList();
 
         private static DbIndex PrimaryKey(DbObject table) =>
             table.Indexes.FirstOrDefault(i => i.IsPrimaryKey && i.KeyColumns.Count > 0);
@@ -81,15 +96,18 @@ namespace SqlSense.Core.Scripting
             sb.Append("-- ").Append(Plain(name)).Append(" from the metadata SqlSense holds, not the server's own script. Not included:\n");
             sb.Append("-- column defaults, check constraints, computed column expressions, collations, identity seed and\n");
             sb.Append("-- increment (1, 1 is assumed), index sort order, filters and options, unique constraints (written as\n");
-            sb.Append("-- unique indexes), foreign key ON DELETE / ON UPDATE actions, triggers, permissions and storage options.\n");
+            sb.Append("-- unique indexes), foreign key ON DELETE / ON UPDATE actions (and a disabled or NOCHECK key is written\n");
+            sb.Append("-- as enabled), sparse columns and column sets, temporal and ledger features (GENERATED ALWAYS, PERIOD,\n");
+            sb.Append("-- versioning), memory-optimized, external and graph tables, partitioning, triggers, permissions and\n");
+            sb.Append("-- storage options. A vector column's dimensions assume 4-byte floats.\n");
 
             var columns = table.Columns.OrderBy(c => c.Ordinal).ToList();
-            var real = new HashSet<string>(columns.Where(c => !c.IsComputed).Select(c => c.Name), Ci);
+            var real = new HashSet<string>(columns.Where(c => !c.IsComputed && !LacksDimensions(c)).Select(c => c.Name), Ci);
             if (real.Count == 0)
             {
                 sb.Append("-- ").Append(Plain(name)).Append(columns.Count == 0
                     ? " has no columns in the metadata: nothing to script.\n"
-                    : " has only computed columns in the metadata: nothing to script.\n");
+                    : " has no column in the metadata that can be written out: nothing to script.\n");
                 return sb.ToString();
             }
 
@@ -102,7 +120,12 @@ namespace SqlSense.Core.Scripting
                     lines.Add(Comment($"{Bracket(column.Name)} is a computed column ({column.DataType}): its expression is not in the metadata."));
                     continue;
                 }
-                lines.Add(Definition(Bracket(column.Name) + " " + TypeOf(column.DataType)
+                if (LacksDimensions(column))
+                {
+                    lines.Add(Comment($"{Bracket(column.Name)} is a vector column: its dimensions are not in the metadata."));
+                    continue;
+                }
+                lines.Add(Definition(Bracket(column.Name) + " " + TypeOf(column.DataType, column.TypeSchema)
                                      + (column.IsIdentity ? " IDENTITY(1, 1)" : "")
                                      + (column.Nullable && !column.IsIdentity ? " NULL" : " NOT NULL")));
             }
@@ -252,12 +275,16 @@ namespace SqlSense.Core.Scripting
         private static string Describe(DbParameter parameter) =>
             Plain(parameter.DataType) + (parameter.IsOutput ? ", output" : "") + (parameter.HasDefault ? ", optional" : "");
 
-        /// <summary>The table type a parameter is of, if the metadata has one by that name.</summary>
+        /// <summary>
+        /// The table type a parameter is of: the one with its type's schema and name. Metadata without the type's
+        /// schema (none loaded) is matched by name, and only when one table type has that name.
+        /// </summary>
         private static DbObject TableTypeOf(DbParameter parameter, DatabaseSchema schema)
         {
-            if (schema == null) return null;
+            if (schema == null || IsBuiltIn((parameter.DataType ?? "").Trim())) return null;
             var types = schema.Objects.Where(o => o.Kind == DbObjectKind.TableType && Ci.Equals(o.Name, parameter.DataType)).ToList();
-            return types.FirstOrDefault(t => Ci.Equals(t.Schema, schema.DefaultSchema)) ?? types.FirstOrDefault(t => Ci.Equals(t.Schema, "dbo")) ?? types.FirstOrDefault();
+            if (!string.IsNullOrEmpty(parameter.TypeSchema)) return types.FirstOrDefault(t => Ci.Equals(t.Schema, parameter.TypeSchema));
+            return types.Count == 1 ? types[0] : null;
         }
 
         /// <summary>Writes DECLARE for the parameters that need a variable and returns their names.</summary>
@@ -270,7 +297,7 @@ namespace SqlSense.Core.Scripting
                 if (tableType == null && !(outputs && p.IsOutput)) continue;
                 if (!declared.Add(p.Name)) continue;
                 sb.Append("DECLARE ").Append(p.Name).Append(' ')
-                    .Append(tableType != null ? NameOf(tableType) : IsCursor(p) ? "CURSOR" : TypeOf(p.DataType)).Append(";\n");
+                    .Append(tableType != null ? Bracketed(tableType) : IsCursor(p) ? "CURSOR" : TypeOf(p.DataType, p.TypeSchema)).Append(";\n");
             }
             if (declared.Count > 0) sb.Append('\n');
             return declared;

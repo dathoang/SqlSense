@@ -117,7 +117,7 @@ namespace SqlSense.Core.Tests
             Assert.Contains("no columns in the metadata", script);
             Assert.Equal("", Code(script).Trim());
             script = ObjectScripts.CreateTable(Table("Computed", Column("A", "int", 1, computed: true)), null);
-            Assert.Contains("only computed columns", script);
+            Assert.Contains("no column in the metadata that can be written out", script);
             Assert.Equal("", Code(script).Trim());
 
             Assert.Null(ObjectScripts.CreateTable(Shop.Find("dbo", "ActiveCustomers"), Shop));
@@ -156,7 +156,7 @@ namespace SqlSense.Core.Tests
             proc.Parameters.Add(new DbParameter("@Name", "nvarchar(50)", false, false, 2));
             proc.Parameters.Add(new DbParameter("@Count", "int", true, false, 3));
             Assert.Equal(
-                "DECLARE @Ids dbo.IdList;\n" +
+                "DECLARE @Ids [dbo].[IdList];\n" +
                 "DECLARE @Count int;\n" +
                 "\n" +
                 "EXEC dbo.usp_Count\n" +
@@ -246,6 +246,76 @@ namespace SqlSense.Core.Tests
             Assert.Null(ObjectScripts.Delete(Shop.Find("dbo", "ActiveCustomers")));
         }
 
+        [Fact]
+        public void A_user_defined_type_is_written_with_its_schema()
+        {
+            var schema = new DatabaseSchema("Db");
+            schema.Add(new DbObject("dbo", "Ids", DbObjectKind.TableType));
+            schema.Add(new DbObject("types", "Ids", DbObjectKind.TableType));
+            var table = schema.Add(Table("Prices", Column("Id", "int", 1)));
+            table.Columns.Add(new DbColumn("Amount", "Money", false, false, false, 2) { TypeSchema = "types" });
+            table.Columns.Add(new DbColumn("Old", "Legacy", true, false, false, 3));
+            var script = ObjectScripts.CreateTable(table, schema);
+            Assert.Contains("    [Amount] [types].[Money] NOT NULL,\n    [Old] [Legacy] NULL\n", script);
+
+            // The table type is the one in the parameter's type's schema, not the first of that name.
+            var proc = schema.Add(new DbObject("dbo", "usp_Set", DbObjectKind.Procedure));
+            proc.Parameters.Add(new DbParameter("@Ids", "Ids", false, false, 1) { TypeSchema = "types" });
+            proc.Parameters.Add(new DbParameter("@Price", "Money", true, false, 2) { TypeSchema = "types" });
+            proc.Parameters.Add(new DbParameter("@Rows", "cursor", true, false, 3));
+            Assert.Equal(
+                "DECLARE @Ids [types].[Ids];\n" +
+                "DECLARE @Price [types].[Money];\n" +
+                "DECLARE @Rows CURSOR;\n" +
+                "\n" +
+                "EXEC dbo.usp_Set\n" +
+                "    @Ids = @Ids, -- Ids\n" +
+                "    @Price = @Price OUTPUT, -- Money, output\n" +
+                "    @Rows = @Rows OUTPUT; -- cursor, output\n" +
+                "\n" +
+                "SELECT @Price AS [Price];\n", ObjectScripts.Execute(proc, schema));
+
+            // Metadata without the type's schema: two table types of that name are not guessed between.
+            var loose = schema.Add(new DbObject("dbo", "usp_Loose", DbObjectKind.Procedure));
+            loose.Parameters.Add(new DbParameter("@Ids", "Ids", false, false, 1));
+            Assert.Equal("EXEC dbo.usp_Loose\n    @Ids = NULL; -- Ids\n", ObjectScripts.Execute(loose, schema));
+        }
+
+        [Fact]
+        public void Generated_and_hidden_columns_are_not_written_to()
+        {
+            var table = Table("Accounts", Column("Id", "int", 1), Column("Balance", "money", 2));
+            table.Columns.Add(new DbColumn("ValidFrom", "datetime2", false, false, false, 3) { IsGeneratedAlways = true });
+            table.Columns.Add(new DbColumn("ValidTo", "datetime2", false, false, false, 4) { IsGeneratedAlways = true, IsHidden = true });
+            table.Columns.Add(new DbColumn("Shadow", "int", true, false, false, 5) { IsHidden = true });
+            table.Indexes.Add(Index("PK_Accounts", "CLUSTERED", true, true, "Id"));
+            Assert.StartsWith("INSERT INTO dbo.Accounts (Id, Balance)\n", ObjectScripts.Insert(table));
+            Assert.Equal("UPDATE dbo.Accounts\nSET Balance = NULL -- money, not null\nWHERE Id = NULL; -- int\n", ObjectScripts.Update(table));
+            Assert.Contains("temporal and ledger features (GENERATED ALWAYS, PERIOD,", ObjectScripts.CreateTable(table, null));
+        }
+
+        [Fact]
+        public void A_vector_column_needs_its_dimensions()
+        {
+            var table = Table("Docs", Column("Id", "int", 1), Column("Embedding", "vector(1536)", 2), Column("Unknown", "vector", 3, nullable: true));
+            var script = ObjectScripts.CreateTable(table, null);
+            Assert.Contains(
+                "    [Id] int NOT NULL,\n" +
+                "    [Embedding] vector(1536) NOT NULL\n" +
+                "    -- [Unknown] is a vector column: its dimensions are not in the metadata.\n" +
+                ");\n", script);
+        }
+
+        [Fact]
+        public void The_header_names_what_the_metadata_lacks()
+        {
+            var header = string.Join(" ", ObjectScripts.CreateTable(Shop.Find("dbo", "Customers"), Shop).Split('\n').Where(l => l.StartsWith("--")).Select(l => l.Substring(3)));
+            foreach (var part in new[] { "column defaults", "check constraints", "computed column expressions", "identity seed", "index sort order",
+                         "a disabled or NOCHECK key is written as enabled", "sparse columns and column sets", "GENERATED ALWAYS", "memory-optimized, external and graph tables",
+                         "partitioning", "vector column's dimensions" })
+                Assert.Contains(part, header);
+        }
+
         [Theory]
         [InlineData(DbObjectKind.Table, "TABLE")]
         [InlineData(DbObjectKind.View, "VIEW")]
@@ -311,8 +381,38 @@ namespace SqlSense.Core.Tests
             foreach (var kind in new[] { DbObjectKind.View, DbObjectKind.ScalarFunction, DbObjectKind.Synonym, DbObjectKind.Trigger })
                 odd.Add(new DbObject("dbo", "a " + kind, kind));
 
+            // Names that are keywords: every one of these came out bare once, and the script didn't parse.
+            var reserved = new DatabaseSchema("Plan");
+            reserved.Add(new DbObject("Public", "Key", DbObjectKind.TableType));
+            var user = reserved.Add(new DbObject("dbo", "User", DbObjectKind.Table));
+            var n = 0;
+            foreach (var word in new[] { "Plan", "File", "Public", "Rowcount", "Convert", "Read", "Rule", "Save", "External", "Statistics", "Double", "National", "Some", "Exit", "Kill", "Coalesce", "Nullif", "Current_User", "Contains", "Bulk", "Restore", "Openquery" })
+                user.Columns.Add(Column(word, n % 2 == 0 ? "Key" : "int", ++n));
+            user.Columns.Add(new DbColumn("Amount", "Index", false, false, false, ++n) { TypeSchema = "File" });
+            user.Indexes.Add(Index("Primary", "CLUSTERED", true, true, "Plan", "File"));
+            user.Indexes.Add(Index("Index", "NONCLUSTERED", false, false, "Public"));
+            reserved.ForeignKeys.Add(new DbForeignKey("Foreign", "dbo", "User", "Public", "Table", new[] { "Rowcount" }, new[] { "Key" }));
+            foreach (var kind in new[] { DbObjectKind.View, DbObjectKind.Procedure, DbObjectKind.ScalarFunction, DbObjectKind.TableFunction, DbObjectKind.Synonym, DbObjectKind.Trigger })
+                foreach (var word in new[] { "File", "Convert" })
+                {
+                    var obj = reserved.Add(new DbObject(word == "File" ? "Public" : "dbo", word + (kind == DbObjectKind.View ? "" : kind.ToString()), kind));
+                    if (kind == DbObjectKind.View || kind == DbObjectKind.Synonym || kind == DbObjectKind.Trigger) continue;
+                    obj.Parameters.Add(new DbParameter("@Table", "Key", false, false, 1) { TypeSchema = "Public" });
+                    obj.Parameters.Add(new DbParameter("@Alias", "Key", kind == DbObjectKind.Procedure, false, 2));
+                    obj.Parameters.Add(new DbParameter("@Typed", "Table", kind == DbObjectKind.Procedure, false, 3) { TypeSchema = "User" });
+                }
+            foreach (var kind in new[] { DbObjectKind.Table, DbObjectKind.View, DbObjectKind.Procedure, DbObjectKind.ScalarFunction, DbObjectKind.Synonym, DbObjectKind.TableType, DbObjectKind.Trigger })
+                foreach (var word in new[] { "User", "Plan", "File", "Public", "Rowcount", "Convert" })
+                    reserved.Add(new DbObject(word, word, kind)).Columns.Add(Column(word, "int", 1));
+
+            Assert.Equal("DROP TABLE IF EXISTS dbo.[User];\n", ObjectScripts.Drop(user));
+            Assert.StartsWith("INSERT INTO dbo.[User] ([Plan], [File], [Public], [Rowcount], [Convert],", ObjectScripts.Insert(user));
+            Assert.StartsWith("DELETE FROM dbo.[User]\nWHERE [Plan] = NULL -- Key\n  AND [File] = NULL; -- int\n", ObjectScripts.Delete(user));
+            Assert.Contains("    [Plan] [Key] NOT NULL,\n    [File] int NOT NULL,\n", ObjectScripts.CreateTable(user, reserved));
+            Assert.Contains("    [Amount] [File].[Index] NOT NULL,\n", ObjectScripts.CreateTable(user, reserved));
+
             var count = 0;
-            foreach (var schema in new[] { Shop, odd })
+            foreach (var schema in new[] { Shop, odd, reserved })
                 foreach (var obj in schema.Objects)
                 {
                     var scripts = All(obj, schema);
@@ -325,7 +425,7 @@ namespace SqlSense.Core.Tests
                         count++;
                     }
                 }
-            Assert.True(count > 30);
+            Assert.True(count > 100, count.ToString());
 
             // The odd procedure in full: the cursor is declared and passed, and not selected.
             Assert.Equal(

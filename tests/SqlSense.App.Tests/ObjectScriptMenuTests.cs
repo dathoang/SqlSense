@@ -187,6 +187,47 @@ namespace SqlSense.App.Tests
             shown.Window.Close();
         }
 
+        [AvaloniaFact]
+        public void Copy_follows_the_platform_gesture()
+        {
+            var shown = Show();
+            var gestures = ObjectBrowser.CopyGestures();
+            Assert.NotEmpty(gestures);
+            var platform = Avalonia.Application.Current.PlatformSettings.HotkeyConfiguration.Copy;
+            Assert.Equal(platform.Select(g => g.ToString()), gestures.Select(g => g.ToString()));
+            // The menu shows the first of them.
+            Assert.Equal(gestures[0], shown.Browser.MenuItems.Single(i => (string)i.Header == "Copy name").InputGesture);
+            shown.Window.Close();
+        }
+
+        [AvaloniaFact]
+        public void Names_that_are_keywords_are_bracketed_everywhere_the_list_writes_them()
+        {
+            var schema = new DatabaseSchema("User");
+            schema.Add(new DbObject("dbo", "User", DbObjectKind.Table)).Columns.Add(new DbColumn("Plan", "int", false, false, false, 1));
+            var browser = new ObjectBrowser(() => schema);
+            var scripts = new List<string>();
+            var copied = new List<string>();
+            string inserted = null;
+            browser.OpenScript += scripts.Add;
+            browser.InsertName += name => inserted = name;
+            browser.CopyText = copied.Add;
+            var window = new Window { Content = browser, Width = 300, Height = 500 };
+            window.Show();
+            browser.Refresh();
+            browser.Select(0);
+            browser.Insert();
+            browser.CopyName();
+            Assert.Equal("dbo.[User]", inserted);
+            Assert.Equal(new[] { "dbo.[User]" }, copied);
+            foreach (var header in new[] { "SELECT TOP 100", "INSERT template" })
+                browser.MenuItems.Single(i => (string)i.Header == header).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal("SELECT TOP (100) *\nFROM dbo.[User];\n", scripts[0]);
+            Assert.StartsWith("INSERT INTO dbo.[User] ([Plan])\n", scripts[1]);
+            Assert.Equal("USE [User]\nGO\nSELECT 1", MainWindow.InDatabase("SELECT 1", browser.Database, null));
+            window.Close();
+        }
+
         [Fact]
         public void A_module_is_opened_as_stored_for_CREATE_and_turned_for_ALTER()
         {

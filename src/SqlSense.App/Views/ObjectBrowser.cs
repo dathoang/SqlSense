@@ -56,7 +56,7 @@ namespace SqlSense.App.Views
             _objects.AddHandler(KeyDownEvent, (s, e) =>
             {
                 if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None && Selected != null) Insert();
-                else if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control && Selected != null) CopyName();
+                else if (Selected != null && CopyGestures().Any(g => g.Matches(e))) CopyName();
                 else return;
                 e.Handled = true;
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -73,7 +73,7 @@ namespace SqlSense.App.Views
             // Every script opens as a new query; an item is enabled for the kinds it has a script for.
             var menu = new ContextMenu();
             Add(menu, "Insert name", o => true, o => Insert());
-            Add(menu, "Copy name", o => true, o => CopyName()).InputGesture = new KeyGesture(Key.C, KeyModifiers.Control);
+            Add(menu, "Copy name", o => true, o => CopyName()).InputGesture = CopyGestures()[0];
             menu.Items.Add(new Separator());
             Script(menu, "SELECT TOP 100", o => o.Kind == DbObjectKind.Table || o.Kind == DbObjectKind.View,
                 o => "SELECT TOP (100) *\nFROM " + NameOf(o) + ";\n");
@@ -170,6 +170,13 @@ namespace SqlSense.App.Views
         {
             var obj = Selected;
             foreach (var action in _actions) action.Key.IsEnabled = obj != null && action.Value(obj);
+        }
+
+        /// <summary>The platform's gestures for Copy (Ctrl+C; Cmd+C on macOS).</summary>
+        internal static IReadOnlyList<KeyGesture> CopyGestures()
+        {
+            var platform = Application.Current?.PlatformSettings?.HotkeyConfiguration.Copy;
+            return platform != null && platform.Count > 0 ? (IReadOnlyList<KeyGesture>)platform : new[] { new KeyGesture(Key.C, KeyModifiers.Control) };
         }
 
         internal void CopyName()
