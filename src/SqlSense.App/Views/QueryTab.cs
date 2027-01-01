@@ -32,12 +32,14 @@ namespace SqlSense.App.Views
             Editor.LoadDefinition = LoadDefinitionAsync;
             _results.Status += text => Status?.Invoke(text);
             _results.OpenScript += text => OpenScript?.Invoke(text);
+            _results.SelectionSummaryChanged += text => SelectionSummary?.Invoke(text);
 
             Ui.Paint(this, BackgroundProperty, Ui.Surface);
             RowDefinitions = new RowDefinitions("*,Auto,0");
             Children.Add(Editor);
             var splitter = Ui.Splitter(false);
             splitter.IsVisible = false;
+            splitter.DragCompleted += (s, e) => RememberSplit();
             SetRow(splitter, 1);
             Children.Add(splitter);
             SetRow(_results, 2);
@@ -67,6 +69,9 @@ namespace SqlSense.App.Views
 
         /// <summary>A script to open as a new query (an INSERT script made from the results).</summary>
         public event Action<string> OpenScript;
+
+        /// <summary>"N rows selected" for the result in front, or empty: shown apart from <see cref="Status"/>.</summary>
+        public event Action<string> SelectionSummary;
 
         public void UseConnection(string name)
         {
@@ -135,8 +140,40 @@ namespace SqlSense.App.Views
             _savedText = Editor.Text;
             FilePath = path;
             Title = Path.GetFileName(path);
+            OnDisk(path);
             Changed?.Invoke();
         }
+
+        private byte[] _onDisk;
+
+        /// <summary>The file as it is at <paramref name="path"/> now is what this tab holds.</summary>
+        private void OnDisk(string path)
+        {
+            _onDisk = Stamp(path);
+            Editor.PlainText = _state.IsAppFile(path);
+        }
+
+        /// <summary>
+        /// A digest of the file's bytes; null when there is no file to read. By content, not by time: two writes
+        /// can fall within one tick of the file system's clock.
+        /// </summary>
+        private static byte[] Stamp(string path)
+        {
+            try
+            {
+                return File.Exists(path) ? System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)) : null;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The file was written by something else since this tab loaded or saved it: saving from here would replace
+        /// that. A file that is gone, or can't be read, is not a change to ask about.
+        /// </summary>
+        public bool ChangedOnDisk => FilePath != null && _onDisk != null && Stamp(FilePath) is byte[] now && !now.AsSpan().SequenceEqual(_onDisk);
 
         public void Save(string path)
         {
@@ -144,6 +181,7 @@ namespace SqlSense.App.Views
             _savedText = Editor.Text;
             FilePath = path;
             Title = Path.GetFileName(path);
+            OnDisk(path);
             Changed?.Invoke();
         }
 
@@ -152,9 +190,21 @@ namespace SqlSense.App.Views
         public void ShowResults(bool show)
         {
             if (_results.IsVisible == show) return;
+            if (!show) RememberSplit();
             _results.IsVisible = show;
             Children[1].IsVisible = show;
-            RowDefinitions[2].Height = show ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            // Results take the share of the height they were last dragged to, in any query (half at first).
+            var share = _state.Ui.ResultsShare ?? 0.5;
+            RowDefinitions[0].Height = new GridLength(show ? 1 - share : 1, GridUnitType.Star);
+            RowDefinitions[2].Height = show ? new GridLength(share, GridUnitType.Star) : new GridLength(0);
+        }
+
+        /// <summary>Keeps the share of the height the results have now, for the next query and the next session.</summary>
+        internal void RememberSplit()
+        {
+            var editor = RowDefinitions[0].ActualHeight;
+            var results = RowDefinitions[2].ActualHeight;
+            if (_results.IsVisible && editor > 0 && results > 0) _state.Ui.ResultsShare = results / (editor + results);
         }
 
         public bool ResultsVisible => _results.IsVisible;
@@ -163,6 +213,11 @@ namespace SqlSense.App.Views
         public async Task RunAsync()
         {
             if (IsRunning) return;
+            if (Editor.PlainText)
+            {
+                Status?.Invoke("This is one of SqlSense Studio's own files, not a script: it is not sent to a server.");
+                return;
+            }
             var script = Editor.SelectedOrAllText;
             if (string.IsNullOrWhiteSpace(script)) return;
             if (_session.Info == null)

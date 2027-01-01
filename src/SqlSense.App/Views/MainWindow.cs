@@ -19,7 +19,7 @@ using SqlSense.Schema;
 
 namespace SqlSense.App.Views
 {
-    internal sealed class MainWindow : Window
+    internal sealed partial class MainWindow : Window
     {
         private readonly AppState _state;
         private readonly TabControl _tabs = new TabControl();
@@ -31,6 +31,7 @@ namespace SqlSense.App.Views
         private readonly Border _colorSwatch = Ui.Swatch(10);
         private readonly TextBlock _status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock _schema = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, Opacity = Ui.Muted, Margin = new Thickness(Ui.Space4, 0, 0, 0) };
+        private readonly TextBlock _selection = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, Opacity = Ui.Muted, Margin = new Thickness(Ui.Space4, 0, 0, 0) };
         private readonly TextBlock _position = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ui.Small, Opacity = Ui.Muted, Margin = new Thickness(Ui.Space4, 0, 0, 0) };
         private readonly Border _statusBorder = new Border();
         private readonly ObjectBrowser _objects;
@@ -43,8 +44,7 @@ namespace SqlSense.App.Views
         {
             _state = state;
             Title = "SqlSense Studio";
-            Width = 1180;
-            Height = 760;
+            RestoreWindow();
             FontSize = Ui.Text;
             Ui.Paint(this, BackgroundProperty, Ui.Chrome);
 
@@ -89,9 +89,12 @@ namespace SqlSense.App.Views
             tools.Children.Add(Ui.Separator());
             tools.Children.Add(Button("New", "New query (Ctrl+N)", () => NewTab()));
             tools.Children.Add(Button("Open", "Open a script (Ctrl+O)", () => _ = OpenAsync()));
+            tools.Children.Add(RecentButton());
             tools.Children.Add(Button("Save", "Save (Ctrl+S)", () => _ = SaveAsync(false)));
             tools.Children.Add(Ui.Separator());
             tools.Children.Add(Button("Format", "Format the selection or the script (Ctrl+Shift+F)", () => Active?.Editor.Format()));
+            tools.Children.Add(Ui.Separator());
+            tools.Children.Add(Button("Settings…", "Suggestions, formatting and other options (Ctrl+,)", () => _ = ShowSettingsAsync()));
             var bar = Ui.Paint(new Border { Child = tools, BorderThickness = new Thickness(0, 0, 0, 1) }, Border.BorderBrushProperty, Ui.Line);
 
             var statusBar = new DockPanel { Margin = new Thickness(Ui.Space2, Ui.Space1), LastChildFill = true };
@@ -99,6 +102,8 @@ namespace SqlSense.App.Views
             DockPanel.SetDock(_schema, Dock.Right);
             statusBar.Children.Add(_position);
             statusBar.Children.Add(_schema);
+            DockPanel.SetDock(_selection, Dock.Right);
+            statusBar.Children.Add(_selection);
             statusBar.Children.Add(_status);
 
             // The connection's colour fills the inner border; the outer one draws the line above the bar.
@@ -117,6 +122,7 @@ namespace SqlSense.App.Views
             };
             _objects.OpenScript += text => OpenScript(InDatabase(text, _objects.Database, Active));
             _objects.ScriptObject += obj => _ = ScriptObjectAsync(obj);
+            _objects.ScriptObjectAsCreate += obj => _ = ScriptObjectAsync(obj, alter: false);
             var splitter = Ui.Splitter(true);
             Grid.SetColumn(splitter, 1);
             Grid.SetColumn(_tabs, 2);
@@ -163,6 +169,7 @@ namespace SqlSense.App.Views
                 var unsaved = _closeConfirmed ? 0 : Tabs.Count(t => t.IsModified && t.Editor.Text.Trim().Length > 0);
                 if (unsaved == 0)
                 {
+                    SaveState();
                     foreach (var tab in Tabs) tab.Dispose();
                     return;
                 }
@@ -209,10 +216,12 @@ namespace SqlSense.App.Views
 
         internal void ShowObjects(bool show)
         {
+            // Hidden and shown again, it comes back as wide as it was dragged.
+            if (!show && _objects.IsVisible && _body.ColumnDefinitions[0].ActualWidth > 0) _objectsWidth = _body.ColumnDefinitions[0].ActualWidth;
             _objects.IsVisible = show;
             _objectsToggle.IsChecked = show;
             _body.Children[1].IsVisible = show;
-            _body.ColumnDefinitions[0].Width = show ? new GridLength(260) : new GridLength(0);
+            _body.ColumnDefinitions[0].Width = show ? new GridLength(Math.Min(_objectsWidth, MaxObjectsWidth(Width))) : new GridLength(0);
             if (show) _objects.Refresh();
         }
 
@@ -258,8 +267,18 @@ namespace SqlSense.App.Views
             return tab;
         }
 
-        /// <summary>The definition of a procedure, function, view or trigger as an ALTER script in a new query.</summary>
-        private async Task ScriptObjectAsync(DbObject obj)
+        /// <summary>
+        /// A module's definition as the script to open: as it is stored (CREATE), or turned into ALTER. Null when
+        /// there is none, or when it doesn't start with CREATE and so can't be turned.
+        /// </summary>
+        internal static string ModuleText(string definition, bool alter)
+        {
+            var script = alter ? ModuleScript.Build(definition, "ALTER") : string.IsNullOrWhiteSpace(definition) ? null : definition.TrimEnd();
+            return script?.Replace("\r\n", "\n");
+        }
+
+        /// <summary>The definition of a procedure, function, view or trigger as an ALTER or CREATE script in a new query.</summary>
+        private async Task ScriptObjectAsync(DbObject obj, bool alter = true)
         {
             var tab = Active;
             if (tab == null) return;
@@ -269,14 +288,14 @@ namespace SqlSense.App.Views
             _status.Text = $"Scripting {name}…";
             try
             {
-                var script = ModuleScript.Build(await tab.LoadDefinitionAsync(obj, database), "ALTER");
+                var script = ModuleText(await tab.LoadDefinitionAsync(obj, database), alter);
                 if (script == null)
                 {
                     _status.Text = $"{name} has no readable definition (CLR, encrypted, or no VIEW DEFINITION permission).";
                     return;
                 }
-                OpenScript(InDatabase(script.Replace("\r\n", "\n"), database, tab));
-                _status.Text = $"Scripted {name} as ALTER.";
+                OpenScript(InDatabase(script, database, tab));
+                _status.Text = $"Scripted {name} as {(alter ? "ALTER" : "CREATE")}.";
             }
             catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException || ex is InvalidOperationException)
             {
@@ -285,49 +304,6 @@ namespace SqlSense.App.Views
         }
 
         // ------------------------------------------------------------------ connection colours
-
-        private Button ColorButton()
-        {
-            // The swatch shows the colour the query in front has now; the arrow says a menu opens.
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            content.Children.Add(_colorSwatch);
-            content.Children.Add(new TextBlock { Text = "Colour", VerticalAlignment = VerticalAlignment.Center });
-            content.Children.Add(new TextBlock { Text = "▾", FontSize = Ui.Caption, Opacity = Ui.Muted, VerticalAlignment = VerticalAlignment.Center });
-            var button = Button("", "Paint the queries of this server or database, so production is never mistaken for test", () => { });
-            button.Content = content;
-            var flyout = new MenuFlyout();
-            flyout.Items.Add(ColorMenu("This server", false));
-            flyout.Items.Add(ColorMenu("This database", true));
-            button.Flyout = flyout;
-            return button;
-        }
-
-        private MenuItem ColorMenu(string header, bool database)
-        {
-            var menu = new MenuItem { Header = header };
-            foreach (var pair in ColorText.Palette)
-            {
-                var argb = pair.Value;
-                var item = new MenuItem
-                {
-                    Header = pair.Key,
-                    Icon = Swatch(argb),
-                };
-                item.Click += (s, e) => SetColor(database, argb, false);
-                menu.Items.Add(item);
-            }
-            menu.Items.Add(new Separator());
-            var none = new MenuItem { Header = database ? "No colour (not even the server's)" : "No colour" };
-            none.Click += (s, e) => SetColor(database, null, !database);
-            menu.Items.Add(none);
-            if (database)
-            {
-                var same = new MenuItem { Header = "Same as the server" };
-                same.Click += (s, e) => SetColor(true, null, true);
-                menu.Items.Add(same);
-            }
-            return menu;
-        }
 
         internal void SetColor(bool database, uint? argb, bool remove)
         {
@@ -343,17 +319,7 @@ namespace SqlSense.App.Views
                 _status.Text = "This query has no database yet.";
                 return;
             }
-            try
-            {
-                _state.SetColor(server, database ? tab.Database : null, argb, remove);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                _status.Text = "Can't save " + _state.ColorsPath + ": " + ex.Message;
-                return;
-            }
-            foreach (var other in Tabs) other.RaiseChanged();
-            SyncToolbar();
+            WriteColor(server, database ? tab.Database : null, argb, remove);
         }
 
         /// <summary>The colour of a query's connection, or null.</summary>
@@ -373,18 +339,11 @@ namespace SqlSense.App.Views
             // Readable on any colour: dark text on light ones, light on dark.
             IBrush text = null;
             if (color is Color k) text = (0.299 * k.R + 0.587 * k.G + 0.114 * k.B) > 150 ? Brushes.Black : Brushes.White;
-            foreach (var block in new[] { _status, _schema, _position })
+            foreach (var block in new[] { _status, _schema, _selection, _position })
             {
                 if (text == null) block.ClearValue(TextBlock.ForegroundProperty);
                 else block.Foreground = text;
             }
-        }
-
-        private static Border Swatch(uint argb)
-        {
-            var swatch = Ui.Swatch(12);
-            swatch.Background = new SolidColorBrush(Color.FromUInt32(argb));
-            return swatch;
         }
 
         /// <summary>A toolbar button: no plate until the pointer is on it.</summary>
@@ -428,6 +387,10 @@ namespace SqlSense.App.Views
             tab.Changed += Refresh;
             tab.Status += text => _status.Text = text;
             tab.OpenScript += text => OpenScript(text);
+            tab.SelectionSummary += text =>
+            {
+                if (ReferenceEquals(Active, tab)) _selection.Text = text;
+            };
             tab.Editor.TextArea.Caret.PositionChanged += (s, e) =>
             {
                 if (ReferenceEquals(Active, tab)) RefreshObjects();
@@ -439,7 +402,7 @@ namespace SqlSense.App.Views
             var current = Active;
             _tabs.Items.Add(item);
             _tabs.SelectedItem = item;
-            var name = current?.ConnectionName ?? _state.DefaultConnectionName;
+            var name = current?.ConnectionName ?? _closedConnection ?? _state.StartConnectionName;
             if (name != null)
             {
                 tab.UseConnection(name);
@@ -455,6 +418,8 @@ namespace SqlSense.App.Views
         {
             var tab = (QueryTab)item.Content;
             if (tab.IsModified && tab.Editor.Text.Trim().Length > 0 && !await Dialogs.ConfirmAsync(this, $"Close {tab.Title} without saving?", "Close")) return;
+            // When it was the last one, the query that takes its place stays on its connection.
+            _closedConnection = tab.ConnectionName;
             tab.Dispose();
             _tabs.Items.Remove(item);
             if (_tabs.Items.Count == 0) NewTab();
@@ -464,7 +429,9 @@ namespace SqlSense.App.Views
         {
             try
             {
-                var existing = _tabs.Items.OfType<TabItem>().FirstOrDefault(t => (t.Content as QueryTab)?.FilePath == path);
+                // One spelling of a path everywhere: a tab, the recent files and the app's own files are found by it.
+                path = Path.GetFullPath(path);
+                var existing = _tabs.Items.OfType<TabItem>().FirstOrDefault(t => AppState.SamePath((t.Content as QueryTab)?.FilePath, path));
                 if (existing != null)
                 {
                     _tabs.SelectedItem = existing;
@@ -472,6 +439,7 @@ namespace SqlSense.App.Views
                 }
                 var tab = Active != null && Active.FilePath == null && Active.Editor.Text.Length == 0 ? Active : NewTab();
                 tab.Load(path);
+                RememberFile(path);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -515,8 +483,12 @@ namespace SqlSense.App.Views
             }
             try
             {
+                if (path == tab.FilePath && tab.ChangedOnDisk
+                    && !await Dialogs.ConfirmAsync(this, $"{tab.Title} was changed on disk after it was opened here. Overwrite it?", "Overwrite")) return;
                 tab.Save(path);
                 _status.Text = "Saved " + path;
+                RememberFile(path);
+                AfterSave(path);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -539,6 +511,7 @@ namespace SqlSense.App.Views
         private void SyncToolbar()
         {
             var tab = Active;
+            _selection.Text = tab?.Results.SelectionSummary ?? "";
             _syncing = true;
             _connections.SelectedItem = _connections.Items.OfType<string>().FirstOrDefault(n => string.Equals(n, tab?.ConnectionName, StringComparison.OrdinalIgnoreCase));
             var database = tab?.Database;
@@ -635,6 +608,7 @@ namespace SqlSense.App.Views
             else if (ctrlShift && e.Key == Key.F) Active?.Editor.Format();
             else if (ctrl && e.Key == Key.N) NewTab();
             else if (ctrl && e.Key == Key.O) _ = OpenAsync();
+            else if (ctrl && e.Key == Key.OemComma) _ = ShowSettingsAsync();
             else if (ctrl && e.Key == Key.S) _ = SaveAsync(false);
             else if (ctrlShift && e.Key == Key.S) _ = SaveAsync(true);
             else if (ctrl && e.Key == Key.W && _tabs.SelectedItem is TabItem item) _ = CloseTabAsync(item);

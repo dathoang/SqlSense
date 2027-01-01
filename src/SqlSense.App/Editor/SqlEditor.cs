@@ -118,7 +118,7 @@ namespace SqlSense.App.Editor
 
         private void OnTextEntered(object sender, TextInputEventArgs e)
         {
-            if (_list != null || string.IsNullOrEmpty(e.Text) || !SqlSenseSettings.Current.Enabled) return;
+            if (_list != null || string.IsNullOrEmpty(e.Text) || !Settings.Enabled) return;
             if (CompletionTrigger.ShouldTrigger(Text, CaretOffset, e.Text[e.Text.Length - 1])) ShowSuggestions(false);
         }
 
@@ -130,7 +130,7 @@ namespace SqlSense.App.Editor
                 e.Handled = true;
             }
             else if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && _list == null && SelectionLength == 0
-                     && SqlSenseSettings.Current.Enabled && SqlSenseSettings.Current.TabExpandsWildcard
+                     && Settings.Enabled && Settings.TabExpandsWildcard
                      && CaretOffset > 0 && Document.GetCharAt(CaretOffset - 1) == '*' && ExpandWildcard(false))
             {
                 e.Handled = true;
@@ -208,7 +208,7 @@ namespace SqlSense.App.Editor
 
         private void UpdatePairs()
         {
-            var settings = SqlSenseSettings.Current;
+            var settings = Settings;
             List<(int Start, int Length)> ranges = null;
             if (settings.Enabled && settings.HighlightInsertPairs && SelectionLength == 0 && Document.TextLength <= MaxPairsText)
             {
@@ -287,7 +287,7 @@ namespace SqlSense.App.Editor
         /// <summary>Opens the list at the caret, or refills the open one. <paramref name="forced"/>: Ctrl+Space.</summary>
         public void ShowSuggestions(bool forced)
         {
-            var settings = SqlSenseSettings.Current;
+            var settings = Settings;
             if (!settings.Enabled) return;
             var text = Text;
             var caret = Math.Min(CaretOffset, text.Length);
@@ -502,7 +502,12 @@ namespace SqlSense.App.Editor
         /// <summary>Formats the selection (whole lines), or the whole script. One undo step.</summary>
         public void Format()
         {
-            var settings = SqlSenseSettings.Current;
+            if (_plainText)
+            {
+                Status?.Invoke("This is not a SQL script: there is nothing to format.");
+                return;
+            }
+            var settings = Settings;
             var document = Document;
             int start = 0, end = document.TextLength;
             var baseIndent = "";
@@ -551,9 +556,35 @@ namespace SqlSense.App.Editor
 
         // ------------------------------------------------------------------ folding
 
+        /// <summary>
+        /// The text is not SQL (one of the app's own files, open to be edited): no suggestions, folds, quick info or
+        /// formatting, which would all read it as a script.
+        /// </summary>
+        public bool PlainText
+        {
+            get => _plainText;
+            set
+            {
+                if (_plainText == value) return;
+                _plainText = value;
+                SettingsChanged();
+            }
+        }
+
+        private bool _plainText;
+        private static readonly SqlSenseSettings Off = new SqlSenseSettings { Enabled = false };
+        private SqlSenseSettings Settings => _plainText ? Off : SqlSenseSettings.Current;
+
+        /// <summary>The settings changed: what is drawn from them (folds, the INSERT pair) is worked out again now.</summary>
+        internal void SettingsChanged()
+        {
+            UpdateFoldings();
+            QueuePairs();
+        }
+
         private void UpdateFoldings()
         {
-            var settings = SqlSenseSettings.Current;
+            var settings = Settings;
             var text = Text;
             var foldings = new List<NewFolding>();
             if (settings.Enabled && settings.Folding)
@@ -583,7 +614,7 @@ namespace SqlSense.App.Editor
 
         private void OnHover(object sender, PointerEventArgs e)
         {
-            var settings = SqlSenseSettings.Current;
+            var settings = Settings;
             if (!settings.Enabled || !settings.QuickInfo) return;
             var position = GetPositionFromPoint(e.GetPosition(this));
             if (position == null) return;

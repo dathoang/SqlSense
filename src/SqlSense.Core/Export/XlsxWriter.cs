@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -8,8 +9,8 @@ using System.Xml;
 namespace SqlSense.Core.Export
 {
     /// <summary>
-    /// Writes a result table as a minimal Office Open XML workbook (.xlsx): one sheet, bold frozen
-    /// header row with an AutoFilter, typed numbers/dates/booleans and inline strings.
+    /// Writes result tables as a minimal Office Open XML workbook (.xlsx): a sheet per table, each with a bold
+    /// frozen header row with an AutoFilter, typed numbers/dates/booleans and inline strings.
     /// </summary>
     public static class XlsxWriter
     {
@@ -30,38 +31,68 @@ namespace SqlSense.Core.Export
         public static void Write(Stream output, ResultTable table, string sheetName = "Result")
         {
             if (table == null) throw new ArgumentNullException(nameof(table));
+            Write(output, new[] { table }, new[] { sheetName });
+        }
+
+        /// <summary>
+        /// One workbook with a sheet per table, in that order. <paramref name="sheetNames"/> may be null or shorter
+        /// than the tables: the rest are called "Result N". Names that end up equal get a number, since a workbook
+        /// can't hold two sheets of one name.
+        /// </summary>
+        public static void Write(Stream output, IReadOnlyList<ResultTable> tables, IReadOnlyList<string> sheetNames = null)
+        {
+            if (tables == null) throw new ArgumentNullException(nameof(tables));
+            if (tables.Count == 0) throw new ArgumentException("A workbook needs at least one sheet.", nameof(tables));
+            foreach (var table in tables)
+                if (table == null) throw new ArgumentNullException(nameof(tables));
+            var names = SheetNames(tables.Count, sheetNames);
+            string N(int i) => i.ToString(CultureInfo.InvariantCulture);
+
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             {
-                Part(zip, "[Content_Types].xml",
+                var types = new StringBuilder(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                     "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
                     "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
                     "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
-                    "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
-                    "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
-                    "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>" +
+                    "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>");
+                for (var i = 1; i <= tables.Count; i++)
+                    types.Append("<Override PartName=\"/xl/worksheets/sheet" + N(i) + ".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+                types.Append("<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>" +
                     "</Types>");
+                Part(zip, "[Content_Types].xml", types.ToString());
                 Part(zip, "_rels/.rels",
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
                     "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
                     "</Relationships>");
-                Part(zip, "xl/workbook.xml",
+
+                // Sheet i is relationship rId(i); the styles come after the last sheet.
+                var workbook = new StringBuilder(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
-                    "<workbook xmlns=\"" + MainNs + "\" xmlns:r=\"" + RelNs + "\"><sheets>" +
-                    "<sheet name=\"" + SecurityElementEscape(SheetName(sheetName)) + "\" sheetId=\"1\" r:id=\"rId1\"/>" +
-                    "</sheets>" +
-                    (table.Columns.Count > 0
-                        ? "<definedNames><definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"0\" hidden=\"1\">'" +
-                          SecurityElementEscape(SheetName(sheetName).Replace("'", "''")) + "'!" + FilterRange(table, absolute: true) + "</definedName></definedNames>"
-                        : "") +
-                    "</workbook>");
-                Part(zip, "xl/_rels/workbook.xml.rels",
+                    "<workbook xmlns=\"" + MainNs + "\" xmlns:r=\"" + RelNs + "\"><sheets>");
+                for (var i = 0; i < tables.Count; i++)
+                    workbook.Append("<sheet name=\"" + SecurityElementEscape(names[i]) + "\" sheetId=\"" + N(i + 1) + "\" r:id=\"rId" + N(i + 1) + "\"/>");
+                workbook.Append("</sheets>");
+                var defined = new StringBuilder();
+                for (var i = 0; i < tables.Count; i++)
+                {
+                    if (tables[i].Columns.Count == 0) continue;
+                    defined.Append("<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"" + N(i) + "\" hidden=\"1\">'" +
+                        SecurityElementEscape(names[i].Replace("'", "''")) + "'!" + FilterRange(tables[i], absolute: true) + "</definedName>");
+                }
+                if (defined.Length > 0) workbook.Append("<definedNames>").Append(defined).Append("</definedNames>");
+                workbook.Append("</workbook>");
+                Part(zip, "xl/workbook.xml", workbook.ToString());
+
+                var rels = new StringBuilder(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
-                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>" +
-                    "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+                for (var i = 1; i <= tables.Count; i++)
+                    rels.Append("<Relationship Id=\"rId" + N(i) + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet" + N(i) + ".xml\"/>");
+                rels.Append("<Relationship Id=\"rId" + N(tables.Count + 1) + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
                     "</Relationships>");
+                Part(zip, "xl/_rels/workbook.xml.rels", rels.ToString());
                 Part(zip, "xl/styles.xml",
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                     "<styleSheet xmlns=\"" + MainNs + "\">" +
@@ -79,13 +110,37 @@ namespace SqlSense.Core.Export
                     "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
                     "</styleSheet>");
 
-                var entry = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
-                using (var stream = entry.Open())
-                using (var xml = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(false) }))
+                for (var i = 0; i < tables.Count; i++)
                 {
-                    WriteSheet(xml, table);
+                    var entry = zip.CreateEntry("xl/worksheets/sheet" + N(i + 1) + ".xml", CompressionLevel.Fastest);
+                    using (var stream = entry.Open())
+                    using (var xml = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(false) }))
+                    {
+                        WriteSheet(xml, tables[i]);
+                    }
                 }
             }
+        }
+
+        /// <summary>The sheets' names as the workbook will carry them: valid, and no two the same (case ignored).</summary>
+        private static string[] SheetNames(int count, IReadOnlyList<string> given)
+        {
+            var names = new string[count];
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < count; i++)
+            {
+                var wanted = given != null && i < given.Count ? given[i] : null;
+                // One table keeps the single-sheet default; several are numbered.
+                var name = SheetName(string.IsNullOrWhiteSpace(wanted) && count > 1 ? "Result " + (i + 1).ToString(CultureInfo.InvariantCulture) : wanted);
+                var unique = name;
+                for (var n = 2; !used.Add(unique); n++)
+                {
+                    var suffix = " (" + n.ToString(CultureInfo.InvariantCulture) + ")";
+                    unique = (name.Length + suffix.Length > 31 ? name.Substring(0, 31 - suffix.Length) : name) + suffix;
+                }
+                names[i] = unique;
+            }
+            return names;
         }
 
         private static void WriteSheet(XmlWriter xml, ResultTable table)

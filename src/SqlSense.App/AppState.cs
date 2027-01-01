@@ -19,20 +19,29 @@ namespace SqlSense.App
     /// </summary>
     internal sealed class AppState
     {
-        private AppState(string connectionsPath, string settingsPath)
+        private AppState(string connectionsPath, string settingsPath, string statePath)
         {
             ConnectionsPath = connectionsPath;
             SettingsPath = settingsPath;
+            StatePath = statePath;
         }
 
         public string ConnectionsPath { get; }
         public string SettingsPath { get; }
+
+        /// <summary>Where <see cref="Ui"/> is kept; null when it is not kept (a test that names its own files and no state file).</summary>
+        public string StatePath { get; }
+
+        /// <summary>What the window remembers between sessions.</summary>
+        public UiState Ui { get; private set; } = new UiState();
         public ConnectionStore Connections { get; private set; }
         public CompletionHistory History { get; } = new CompletionHistory();
         public SnippetLibrary Snippets { get; private set; } = new SnippetLibrary();
 
         /// <summary>Most rows kept per result set; the rest are counted but not held in memory.</summary>
-        public int MaxRows { get; private set; } = 100_000;
+        public int MaxRows { get; private set; } = DefaultMaxRows;
+
+        public const int DefaultMaxRows = 100_000;
 
         /// <summary>Set when a file could not be read at start-up, to show once.</summary>
         public string LoadWarning { get; private set; }
@@ -41,9 +50,15 @@ namespace SqlSense.App
         public static string DefaultSettingsPath =>
             Path.Combine(Path.GetDirectoryName(ConnectionStore.DefaultPath), "settings.json");
 
-        public static AppState Load(string connectionsPath = null, string settingsPath = null)
+        /// <summary>
+        /// <paramref name="statePath"/> null: the user's own state file when the other two are the user's own as well,
+        /// otherwise none, so that a caller with its own files never reads or writes the user's.
+        /// </summary>
+        public static AppState Load(string connectionsPath = null, string settingsPath = null, string statePath = null)
         {
-            var state = new AppState(connectionsPath ?? ConnectionStore.DefaultPath, settingsPath ?? DefaultSettingsPath);
+            if (statePath == null && connectionsPath == null && settingsPath == null) statePath = UiState.DefaultPath;
+            var state = new AppState(connectionsPath ?? ConnectionStore.DefaultPath, settingsPath ?? DefaultSettingsPath, statePath);
+            state.Ui = UiState.Load(statePath);
             try
             {
                 state.Connections = ConnectionStore.Load(state.ConnectionsPath);
@@ -143,11 +158,13 @@ namespace SqlSense.App
             JsonNode root = null;
             try
             {
+                // A name written twice is refused here, as a mistake in the file: read leniently, it would only
+                // fail later, wherever the object is first looked into.
                 if (File.Exists(SettingsPath))
                     root = JsonNode.Parse(File.ReadAllText(SettingsPath), null,
-                        new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                        new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, AllowDuplicateProperties = false });
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException || ex is ArgumentException)
             {
                 LoadWarning = $"{SettingsPath}: {ex.Message}";
             }
@@ -156,10 +173,37 @@ namespace SqlSense.App
             if (root != null && file == null) LoadWarning = $"{SettingsPath}: expected a JSON object.";
             var settings = SqlSenseSettings.FromJson(file?["sqlSense"] as JsonObject ?? file ?? new JsonObject());
             SqlSenseSettings.Update(settings);
-            Snippets = settings.LoadSnippets();
+            // The folder is read once per folder, not again on every change of another setting.
+            if (!string.Equals(_snippetsFolder, settings.SnippetsFolder, StringComparison.Ordinal))
+            {
+                Snippets = settings.LoadSnippets();
+                _snippetsFolder = settings.SnippetsFolder;
+            }
+            // From the defaults each time: a value taken out of the file is no longer in effect.
             var app = file?["app"] as JsonObject;
-            if (app?["maxRows"] is JsonValue v && v.TryGetValue(out int rows) && rows > 0) MaxRows = rows;
-            if (app?["objects"] is JsonValue o && o.TryGetValue(out bool objects)) ShowObjects = objects;
+            MaxRows = MaxRowsIn(app);
+            ObjectsSetting = app?["objects"] is JsonValue o && o.TryGetValue(out bool objects) ? objects : (bool?)null;
+        }
+
+        private string _snippetsFolder;
+
+        /// <summary>"maxRows" of the file's "app" object, or the default.</summary>
+        public static int MaxRowsIn(JsonObject app) =>
+            app?["maxRows"] is JsonValue v && v.TryGetValue(out int rows) && rows > 0 ? rows : DefaultMaxRows;
+
+        /// <summary>One of the app's own files (settings, colour rules), which a query tab can hold as plain text.</summary>
+        public bool IsAppFile(string path) => SamePath(path, SettingsPath) || SamePath(path, ColorsPath);
+
+        public static bool SamePath(string a, string b)
+        {
+            try
+            {
+                return a != null && b != null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException)
+            {
+                return false;
+            }
         }
 
         // ------------------------------------------------------------------ connection colours
@@ -169,8 +213,14 @@ namespace SqlSense.App
 
         public ConnectionColorRules Colors { get; private set; } = ConnectionColorRules.Empty;
 
-        /// <summary>Whether the object list is shown at start-up ("app": { "objects": false } hides it).</summary>
-        public bool ShowObjects { get; private set; } = true;
+        /// <summary>"app": { "objects": … } as the settings file has it; null when it doesn't say.</summary>
+        public bool? ObjectsSetting { get; private set; }
+
+        /// <summary>
+        /// Whether the object list is shown at start-up: what the settings file says, when it says; otherwise as the
+        /// window was left; shown when neither is known.
+        /// </summary>
+        public bool ShowObjects => ObjectsSetting ?? Ui.ObjectsShown ?? true;
 
         private const string ColorsHeader =
             "# SqlSense Studio connection colours: the tab and the status bar of a query are painted by server and database.\n" +
@@ -206,13 +256,95 @@ namespace SqlSense.App
         public void SetColor(string server, string database, uint? argb, bool remove = false)
         {
             var text = File.Exists(ColorsPath) ? File.ReadAllText(ColorsPath) : ColorsHeader;
-            text = remove ? ConnectionColorRules.RemoveRule(text, server, database) : ConnectionColorRules.SetRule(text, server, database, argb);
+            text = remove ? ConnectionColorRules.RemoveRule(text, server, database) : BeforeWildcards(ConnectionColorRules.SetRule(text, server, database, argb), server, database);
             Directory.CreateDirectory(Path.GetDirectoryName(ColorsPath));
             File.WriteAllText(ColorsPath, text);
             Colors = ConnectionColorRules.Parse(text);
         }
 
+        /// <summary>
+        /// The first matching line wins, so a rule for exactly this server (or this database) written after a rule
+        /// with wildcards that also matches it would do nothing: its line moves up to just before that rule.
+        /// </summary>
+        private static string BeforeWildcards(string text, string server, string database)
+        {
+            if (string.IsNullOrEmpty(database)) database = null;
+            var rules = ConnectionColorRules.Parse(text);
+            var own = rules.FindExact(server, database);
+            var first = rules.Rules.FirstOrDefault(r => (r.DatabasePattern == null) == (database == null) && r.Matches(server, database));
+            if (own == null || first == null || first.Line >= own.Line) return text;
+            var lines = text.Split('\n').ToList();
+            var line = lines[own.Line - 1];
+            lines.RemoveAt(own.Line - 1);
+            lines.Insert(first.Line - 1, line);
+            return string.Join("\n", lines);
+        }
+
+        /// <summary>
+        /// "No colour" for a server: its own rule goes, and when a rule with wildcards still paints it, a rule saying
+        /// "none" for exactly this server is written, so the choice does what it says.
+        /// </summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public void ClearServerColor(string server)
+        {
+            SetColor(server, null, null, remove: true);
+            if (Colors.Rules.FirstOrDefault(r => r.DatabasePattern == null && r.Matches(server, null))?.Argb != null)
+                SetColor(server, null, null);
+        }
+
+        /// <summary>The colours file, created with its explanation when there is none, for editing by hand.</summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public string EnsureColorsFile()
+        {
+            if (!File.Exists(ColorsPath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ColorsPath));
+                File.WriteAllText(ColorsPath, ColorsHeader);
+            }
+            return ColorsPath;
+        }
+
+        /// <summary>The settings file, created empty when there is none, for editing by hand.</summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public string EnsureSettingsFile()
+        {
+            if (!File.Exists(SettingsPath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(SettingsPath)));
+                File.WriteAllText(SettingsPath, "{}" + Environment.NewLine);
+            }
+            return SettingsPath;
+        }
+
+        /// <summary>Writes <see cref="Ui"/>; a failure is logged, never raised (this runs while the window closes).</summary>
+        public void SaveUi()
+        {
+            if (StatePath == null) return;
+            try
+            {
+                // Another window of the app may have saved since this one started: the files it opened are kept.
+                Ui.MergeRecent(UiState.Load(StatePath));
+                Ui.Save(StatePath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Log.Info("State not saved: " + ex.Message);
+            }
+        }
+
         public IEnumerable<string> ConnectionNames => Connections.Connections.Keys;
+
+        /// <summary>
+        /// The connection a first query starts on: the default the connections file names, when it names one; else
+        /// the one last used, if it is still there; else the first.
+        /// </summary>
+        public string StartConnectionName =>
+            !string.IsNullOrWhiteSpace(Connections.Default) && Connections.Connections.ContainsKey(Connections.Default) ? Connections.Default
+            : Ui.LastConnection != null && Connections.Connections.Keys.FirstOrDefault(n => string.Equals(n, Ui.LastConnection, StringComparison.OrdinalIgnoreCase)) is string last ? last
+            : DefaultConnectionName;
 
         public string DefaultConnectionName =>
             !string.IsNullOrWhiteSpace(Connections.Default) && Connections.Connections.ContainsKey(Connections.Default) ? Connections.Default
