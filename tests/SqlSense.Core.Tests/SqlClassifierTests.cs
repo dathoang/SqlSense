@@ -299,6 +299,49 @@ namespace SqlSense.Core.Tests
         public void What_the_review_found(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
 
         [Theory]
+        // The parameters of a routine named like a built-in function.
+        [InlineData("CREATE FUNCTION dbo.Trim (@s AS varchar(100)) RETURNS varchar(100)", "varchar", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION dbo.Concat (@a AS int, @b AS date)", "int", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION dbo.Concat (@a AS int, @b AS date)", "date", SqlClass.DataType)]
+        [InlineData("CREATE OR ALTER FUNCTION dbo.Format(@s AS nvarchar(50))", "nvarchar", SqlClass.DataType)]
+        [InlineData("ALTER FUNCTION dbo.Left (@s AS varchar(10), @n AS int)", "int", SqlClass.DataType)]
+        [InlineData("CREATE PROCEDURE dbo.Format (@s AS varchar(100), @n int)", "varchar", SqlClass.DataType)]
+        [InlineData("CREATE PROCEDURE dbo.Format (@s AS varchar(100), @n int)", "int", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION Trim (@s AS varchar(100))", "varchar", SqlClass.DataType)]
+        [InlineData("CREATE PROC Format (@s AS date)", "date", SqlClass.DataType)]
+        [InlineData("CREATE FUNCTION [dbo].Trim (@s AS date)", "date", SqlClass.DataType)]
+        // … while in a call of the built-in one it is still a value and its alias.
+        [InlineData("DECLARE @x int = TRIM(@a AS date)", "date", SqlClass.Identifier)]
+        [InlineData("CREATE PROC p AS SELECT CONCAT(@a AS date)", "date", SqlClass.Identifier)]
+        // char( where the type cannot be told from the function on this line: plain.
+        [InlineData("CREATE PARTITION FUNCTION pf (char(3)) AS RANGE LEFT FOR VALUES ('a')", "char", SqlClass.Identifier)]
+        [InlineData("CREATE PARTITION FUNCTION dbo.[pf] (nchar(3))", "nchar", SqlClass.Identifier)]
+        [InlineData("        AS char(10))", "char", SqlClass.Identifier)]
+        [InlineData("        char(8), d, 112)", "char", SqlClass.Identifier)]
+        [InlineData("    nchar(2)", "nchar", SqlClass.Identifier)]
+        // … and where it can, as before.
+        [InlineData("    + CHAR(13)", "CHAR", SqlClass.Function)]
+        [InlineData("    , CHAR(13) AS cr", "CHAR", SqlClass.Function)]
+        [InlineData("SELECT x AS y, CHAR(10)", "CHAR", SqlClass.Function)]
+        [InlineData("SELECT dbo.pf(CHAR(65))", "CHAR", SqlClass.Function)]
+        [InlineData("CREATE FUNCTION f (@a int) RETURNS int AS BEGIN RETURN (ASCII(CHAR(@a))) END", "CHAR", SqlClass.Function)]
+        [InlineData("    AS char(10),", "char", SqlClass.Identifier)]
+        [InlineData("SELECT CAST(x AS char(10))", "char", SqlClass.DataType)]
+        // A full-text index's column and its language are no expression.
+        [InlineData("    ON log (a LANGUAGE 1033)", "log", SqlClass.Identifier)]
+        [InlineData("    ON log (a LANGUAGE 1033, b LANGUAGE 0x0409)", "log", SqlClass.Identifier)]
+        [InlineData("    ON LOG(a.x + 1033)", "LOG", SqlClass.Function)]
+        [InlineData("    ON ISNULL(a.language, 1033)", "ISNULL", SqlClass.Function)]
+        // TABLESAMPLE in its other forms.
+        [InlineData("FROM dbo.Big TABLESAMPLE SYSTEM (50 ROWS)", "ROWS", SqlClass.Keyword)]
+        [InlineData("FROM dbo.Big TABLESAMPLE (CAST(@n AS int) ROWS)", "ROWS", SqlClass.Keyword)]
+        [InlineData("FROM dbo.Big TABLESAMPLE SYSTEM (@n ROWS) REPEATABLE (1)", "ROWS", SqlClass.Keyword)]
+        [InlineData("SELECT system (50 rows)", "rows", SqlClass.Identifier)]
+        [InlineData("SELECT f(COUNT(*) rows)", "rows", SqlClass.Identifier)]
+        [InlineData("FROM dbo.Big TABLESAMPLE (10 PERCENT) rows", "rows", SqlClass.Identifier)]
+        public void What_the_second_review_found(string line, string word, SqlClass expected) => Assert.Equal(expected, Of(line, word));
+
+        [Theory]
         [InlineData("SELECT offset, COUNT(*) rows FROM t", "rows")]
         [InlineData("SELECT offset, COUNT(*) rows FROM t", "offset")]
         [InlineData("SELECT x offset, 5 rows, @n row FROM t", "rows")]

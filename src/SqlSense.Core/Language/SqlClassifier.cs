@@ -493,7 +493,7 @@ namespace SqlSense.Core.Language
             if (SqlVocabulary.IsDataType(word) && IsTypePosition(c, k)) return SqlClass.DataType;
 
             // CHAR(13) and NCHAR(160): the two functions that are also types (and so not in FunctionNames).
-            if (beforeParen && IsCharFunction(word) && IsCall(c, word, prev, next)) return SqlClass.Function;
+            if (beforeParen && IsCharFunction(word) && IsCall(c, word, prev, next) && !MayBeCharType(c, k, prev)) return SqlClass.Function;
 
             if (AlwaysKeywords.Contains(word)) return SqlClass.Keyword;
             return IsSoftKeyword(c, k, word, prev, next, out var cls) ? cls : SqlClass.Identifier;
@@ -501,6 +501,22 @@ namespace SqlSense.Core.Language
 
         private static bool IsCharFunction(string word) =>
             string.Equals(word, "char", StringComparison.OrdinalIgnoreCase) || string.Equals(word, "nchar", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Where char( may be the type though the line does not show it: at the start of a line ("char(8), d, 112)"
+        /// after a line that ends in "CONVERT("), after an AS that starts one ("AS char(10))" of a CAST begun above),
+        /// and in "CREATE PARTITION FUNCTION pf (char(3))". Left plain there.
+        /// </summary>
+        private static bool MayBeCharType(LineContext c, int k, int prev)
+        {
+            if (prev < 0) return true;
+            if (c.IsWord(prev, "AS") && c.Step(prev, -1) < 0) return true;
+            if (!c.IsChar(prev, '(')) return false;
+            var name = c.Step(prev, -1);
+            if (name < 0 || !(c.Kind(name) == Tok.Quoted || c.Kind(name) == Tok.Word)) return false;
+            var function = c.Step(FirstPart(c, name), -1);
+            return c.IsWord(function, "FUNCTION") && c.IsWord(c.Step(function, -1), "PARTITION");
+        }
 
         private static bool IsSystemSchema(string word) =>
             string.Equals(word, "sys", StringComparison.OrdinalIgnoreCase) || string.Equals(word, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
@@ -571,7 +587,11 @@ namespace SqlSense.Core.Language
             {
                 switch (c.Kind(k))
                 {
-                    case Tok.Number: case Tok.String: case Tok.Variable: case Tok.Operator:
+                    case Tok.Number:
+                        // "ON log (a LANGUAGE 1033)" of a full-text index: a column and its language.
+                        if (c.IsWord(c.Step(k, -1), "LANGUAGE")) break;
+                        return true;
+                    case Tok.String: case Tok.Variable: case Tok.Operator:
                         return true;
                     case Tok.Punctuation:
                         if (c.IsChar(k, '.') || c.IsChar(k, '(')) return true;
@@ -660,7 +680,7 @@ namespace SqlSense.Core.Language
                 if (c.Kind(before) == Tok.Variable)
                 {
                     // In any other call, or in a subquery, it is a value and its alias: "(SELECT @today AS date)".
-                    if (open >= 0 && (c.IsWord(c.Step(open, 1), "SELECT") || IsFunctionName(c, c.Step(open, -1)))) return false;
+                    if (open >= 0 && (c.IsWord(c.Step(open, 1), "SELECT") || IsBuiltInCall(c, open))) return false;
                     // "DECLARE @d AS date", and "@d AS date," on a line of a parameter list with the ones after it
                     // on that line ("@a AS int, @b AS date"); not "SELECT @today AS date".
                     if (c.DeclareBefore(k)) return true;
@@ -705,6 +725,18 @@ namespace SqlSense.Core.Language
             var type = c.Step(first, 1);
             if (c.IsWord(type, "AS")) type = c.Step(type, 1);
             return c.Kind(type) == Tok.Word && SqlVocabulary.IsDataType(c.Text(type));
+        }
+
+        /// <summary>
+        /// The parenthesis at <paramref name="open"/> holds the arguments of a built-in function; not the parameters
+        /// of a routine named like one: "CREATE FUNCTION dbo.Trim (@s AS varchar(100))", "CREATE PROC Format (@s AS int)".
+        /// </summary>
+        private static bool IsBuiltInCall(LineContext c, int open)
+        {
+            var name = c.Step(open, -1);
+            if (!IsFunctionName(c, name)) return false;
+            var before = c.Step(name, -1);
+            return !c.IsChar(before, '.') && !c.IsAnyWord(before, "PROC", "PROCEDURE", "FUNCTION");
         }
 
         /// <summary>A word that is a built-in function's name.</summary>
@@ -808,9 +840,9 @@ namespace SqlSense.Core.Language
                     // OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY, and a window's frame; "COUNT(*) rows" is an alias.
                     if (word.Length == 3 && c.IsWord(prev, "CURRENT")) return true;
                     if (IsFrameStart(c, k)) return true;
-                    // TABLESAMPLE (1000 ROWS).
-                    if (word.Length == 4 && (c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.Variable) && c.IsChar(next, ')')
-                        && InsideCall(c, k, "TABLESAMPLE")) return true;
+                    // TABLESAMPLE (1000 ROWS), TABLESAMPLE SYSTEM (50 ROWS), TABLESAMPLE (CAST(@n AS int) ROWS).
+                    if (word.Length == 4 && (c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.Variable || c.IsChar(prev, ')'))
+                        && c.IsChar(next, ')') && InsideTableSample(c, k)) return true;
                     return (c.Kind(prev) == Tok.Number || c.Kind(prev) == Tok.Variable || c.IsChar(prev, ')'))
                         && (c.PagingBefore(k) || c.IsAnyWord(next, "ONLY", "FETCH"));
                 case "RANGE":
@@ -923,6 +955,15 @@ namespace SqlSense.Core.Language
                     if (c.IsAnyWord(prev, "CREATE", "ALTER", "DROP")) return true;
                     return prev >= 0 && c.Kind(prev) == Tok.Word && ObjectKinds.Contains(c.Text(prev)) && c.IsAnyWord(c.Step(k, -2), "CREATE", "ALTER", "DROP");
             }
+        }
+
+        private static bool InsideTableSample(LineContext c, int k)
+        {
+            var open = EnclosingParen(c, k);
+            if (open < 0) return false;
+            var before = c.Step(open, -1);
+            if (c.IsWord(before, "SYSTEM")) before = c.Step(before, -1);
+            return c.IsWord(before, "TABLESAMPLE");
         }
 
         /// <summary>The token before a run of cursor options.</summary>
