@@ -104,8 +104,11 @@ namespace SqlSense.App.Views
         /// <summary>Something to tell the user (a file saved, an export that failed).</summary>
         public event Action<string> Status;
 
-        /// <summary>A script made from the results, to open as a new query.</summary>
-        public event Action<string> OpenScript;
+        /// <summary>
+        /// A script is being made from a result, to open as a new query: raised when it is asked for, with the
+        /// result it is made from (which knows where its rows came from) and the text on its way.
+        /// </summary>
+        public event Action<ResultSet, Task<string>> OpenScript;
 
         private readonly List<GridView> _views = new List<GridView>();
 
@@ -641,21 +644,13 @@ namespace SqlSense.App.Views
                 _owner.Say($"Copied an INSERT script of {rows.Count:N0} row{(rows.Count == 1 ? "" : "s")}.");
             }
 
-            private async void OpenInsertScript()
+            private void OpenInsertScript()
             {
-                try
-                {
-                    var rows = Chosen();
-                    var script = _owner.Script;
-                    var text = await Task.Run(() => ResultExport.InsertScript(_set, rows, script, _index));
-                    // The window opens it for the query these results belong to, whichever is in front by now.
-                    _owner.OpenScript?.Invoke(text);
-                }
-                catch (Exception ex)
-                {
-                    SqlSense.Diagnostics.Log.Error("INSERT script", ex);
-                    _owner.Say("INSERT script failed: " + ex.Message);
-                }
+                var rows = Chosen();
+                var script = _owner.Script;
+                // Said now, with the text still being written: whoever opens it settles at this moment what the
+                // script is for, not when it arrives (another run may have filled this view by then).
+                _owner.OpenScript?.Invoke(_set, Task.Run(() => ResultExport.InsertScript(_set, rows, script, _index)));
             }
 
             private Task SaveAsync(bool xlsx) => _owner.SaveAsync(async () =>

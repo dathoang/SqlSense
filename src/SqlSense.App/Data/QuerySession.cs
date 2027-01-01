@@ -22,6 +22,13 @@ namespace SqlSense.App.Data
 
         /// <summary>Rows the server returned; more than <see cref="Rows"/> when the row limit cut it short.</summary>
         public long Total;
+
+        /// <summary>
+        /// Where the rows came from: the connection of the run, and the database that connection was in when this
+        /// result was read (a script can USE several). Both null for a result no run produced (a test, the self-check).
+        /// </summary>
+        public SsmsConnectionInfo Connection;
+        public string Database;
     }
 
     internal sealed class QueryOutcome
@@ -203,6 +210,9 @@ namespace SqlSense.App.Data
                             Columns = Enumerable.Range(0, count).Select(i => reader.GetName(i)).ToArray(),
                             RightAlign = Enumerable.Range(0, count).Select(i => ValueText.IsNumeric(reader.GetFieldType(i))).ToArray(),
                             Types = Enumerable.Range(0, count).Select(i => reader.GetDataTypeName(i)).ToArray(),
+                            // What the connection knows already: nothing is sent for it.
+                            Connection = Info,
+                            Database = cn.Database,
                         };
                         while (reader.Read())
                         {

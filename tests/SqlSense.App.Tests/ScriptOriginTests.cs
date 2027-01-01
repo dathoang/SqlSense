@@ -414,11 +414,13 @@ namespace SqlSense.App.Tests
 
         // ------------------------------------------------------------------ results
 
-        private static void ClickInsertScript(QueryTab tab)
+        /// <summary>Shows a result in the tab, stamped as a run stamps it (or not at all), and asks for its INSERT script.</summary>
+        private static void ClickInsertScript(QueryTab tab, SqlSense.Schema.SsmsConnectionInfo connection = null, string database = null)
         {
-            var set = new ResultSet { Columns = new[] { "Id", "Name" }, RightAlign = new[] { true, false }, Types = new[] { "int", "nvarchar" }, Total = 1 };
+            var set = new ResultSet { Columns = new[] { "Id", "Name" }, RightAlign = new[] { true, false }, Types = new[] { "int", "nvarchar" }, Total = 1, Connection = connection, Database = database };
             set.Rows.Add(new object[] { 1, "Ann" });
             tab.ShowResults(true);
+            tab.Results.Clear();
             tab.Results.Script = "SELECT * FROM dbo.People";
             tab.Results.AddResult(set);
             Dispatcher.UIThread.RunJobs();
@@ -447,8 +449,7 @@ namespace SqlSense.App.Tests
 
             // Closed while the script is written.
             window.Select(dev);
-            dev.RememberResultsSource();
-            ClickInsertScript(dev);
+            ClickInsertScript(dev, dev.Connection, "DevDb");
             await window.CloseAsync(dev);
             Assert.Equal(1, window.TabCount);
             await Opened(window, 2);
@@ -459,24 +460,77 @@ namespace SqlSense.App.Tests
             // Results of a run on development, in a query that has since moved to production.
             var moved = On(window, "dev", "devbox");
             moved.Editor.Text = "SELECT * FROM dbo.People";
-            moved.UseDatabase("Sales");
-            moved.RememberResultsSource();
+            var ranOn = moved.Connection;
             moved.UseConnection("prod");
-            ClickInsertScript(moved);
+            ClickInsertScript(moved, ranOn, "Sales");
             await Opened(window, 4);
             Assert.NotSame(moved, window.Active);
             Assert.Null(window.Active.Connection);
             Assert.StartsWith("USE Sales\nGO\nINSERT INTO", window.Active.Editor.Text);
 
-            // Same connection, another database since the run: it opens there, and says which database it means.
+            // Same connection, another database picked since the run: it opens there, and says which database it means.
             var same = On(window, "dev", "devbox");
             same.Editor.Text = "SELECT * FROM dbo.People";
-            same.RememberResultsSource();
             same.UseDatabase("Other");
-            ClickInsertScript(same);
+            ClickInsertScript(same, same.Connection, "DevDb");
             await Opened(window, 6);
             Assert.Same(same.Connection, window.Active.Connection);
             Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            window.CloseWithoutAsking();
+        }
+
+        [AvaloniaFact]
+        public async Task An_insert_script_is_for_the_database_its_result_was_read_in()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var tab = window.Active;
+            tab.Editor.Text = "USE Sales\nGO\nSELECT * FROM dbo.People";
+            // As a run leaves it: the script's USE moved the query from DevDb to Sales, where the result was read.
+            tab.UseDatabase("Sales");
+            var origin = MainWindow.ResultOrigin(tab, new ResultSet { Connection = tab.Connection, Database = "Sales" });
+            Assert.Same(tab.Connection, origin.Connection);
+            Assert.Equal("Sales", origin.Database);
+
+            ClickInsertScript(tab, tab.Connection, "Sales");
+            await Opened(window, 2);
+            Assert.Same(tab.Connection, window.Active.Connection);
+            Assert.Equal("Sales", window.Active.Database);
+            // The new query is in that database already: no USE, and certainly not one for where the run started.
+            Assert.StartsWith("INSERT INTO", window.Active.Editor.Text);
+
+            // An earlier result of the same run, read before the USE: its script says so.
+            window.Select(tab);
+            ClickInsertScript(tab, tab.Connection, "DevDb");
+            await Opened(window, 3);
+            Assert.Equal("Sales", window.Active.Database);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+
+            // A result no run stamped is the query's own, as the query is when the script is asked for.
+            origin = MainWindow.ResultOrigin(tab, new ResultSet());
+            Assert.Same(tab.Connection, origin.Connection);
+            Assert.Equal("Sales", origin.Database);
+            window.CloseWithoutAsking();
+        }
+
+        [AvaloniaFact]
+        public async Task What_an_insert_script_is_for_is_settled_when_it_is_asked_for()
+        {
+            using var files = new TempFiles();
+            var window = Window(files);
+            var tab = window.Active;
+            tab.Editor.Text = "SELECT * FROM dbo.People";
+
+            // Asked for on development; before the script is written, the query is on production with other results.
+            ClickInsertScript(tab);
+            tab.UseConnection("prod");
+            tab.Results.Clear();
+            await Opened(window, 2);
+            Assert.NotSame(tab, window.Active);
+            Assert.Null(window.Active.Connection);
+            Assert.StartsWith("USE DevDb\nGO\nINSERT INTO", window.Active.Editor.Text);
+            Assert.Equal(MainWindow.NoConnectionForScript, window.StatusText);
+            Offline(tab, "prod", "prodbox");
             window.CloseWithoutAsking();
         }
 
@@ -498,6 +552,15 @@ namespace SqlSense.App.Tests
 
             await window.ConnectionsChangedAsync("prod");
             Offline(script, "prod", "prodbox");
+
+            // A saved connection pointed at another server: a query with something in it that moves says so.
+            var first = window.Tabs.First();
+            Offline(first, "dev", "devbox");
+            File.WriteAllText(files.Connections, Connections.Replace("Server=devbox", "Server=elsewhere"));
+            Assert.True(window.State.ReloadConnections());
+            await window.ConnectionsChangedAsync(null);
+            Assert.Equal("elsewhere", first.Connection.Server);
+            Assert.Contains(first.Title + " is now on elsewhere", window.StatusText);
             window.CloseWithoutAsking();
         }
 

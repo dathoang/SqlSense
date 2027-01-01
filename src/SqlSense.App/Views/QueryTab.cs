@@ -31,7 +31,7 @@ namespace SqlSense.App.Views
             Editor.TextChanged += (s, e) => Changed?.Invoke();
             Editor.LoadDefinition = LoadDefinitionAsync;
             _results.Status += text => Status?.Invoke(text);
-            _results.OpenScript += text => OpenScript?.Invoke(text);
+            _results.OpenScript += (set, text) => OpenScript?.Invoke(set, text);
             _results.SelectionSummaryChanged += text => SelectionSummary?.Invoke(text);
 
             Ui.Paint(this, BackgroundProperty, Ui.Surface);
@@ -67,8 +67,8 @@ namespace SqlSense.App.Views
         /// <summary>Has the tab's header redrawn (its connection's colour changed).</summary>
         public void RaiseChanged() => Changed?.Invoke();
 
-        /// <summary>A script to open as a new query (an INSERT script made from the results).</summary>
-        public event Action<string> OpenScript;
+        /// <summary>A script to open as a new query, being made from one of the results (an INSERT script): see <see cref="ResultsView.OpenScript"/>.</summary>
+        public event Action<ResultSet, Task<string>> OpenScript;
 
         /// <summary>"N rows selected" for the result in front, or empty: shown apart from <see cref="Status"/>.</summary>
         public event Action<string> SelectionSummary;
@@ -153,23 +153,6 @@ namespace SqlSense.App.Views
                 var connectionString = SchemaService.ConnectionStringFor(info, database, out _);
                 return connectionString == null ? null : SchemaLoader.LoadDefinition(connectionString, obj.Schema, obj.Name);
             });
-        }
-
-        // What the results shown came from: the connection and database the run started on. Without a run (results
-        // put there by a test or the self-check) they count as the query's own.
-        private bool _ran;
-        private SsmsConnectionInfo _ranOn;
-        private string _ranIn;
-
-        public SsmsConnectionInfo ResultsConnection => _ran ? _ranOn : _session.Info;
-        public string ResultsDatabase => _ran ? _ranIn : _session.Database;
-
-        /// <summary>The results to come are from where the query is now; a run starts with this.</summary>
-        internal void RememberResultsSource()
-        {
-            _ran = true;
-            _ranOn = _session.Info;
-            _ranIn = _session.Database;
         }
 
         /// <summary>For tests: stands in for the metadata of the server.</summary>
@@ -287,7 +270,6 @@ namespace SqlSense.App.Views
                 return;
             }
             IsRunning = true;
-            RememberResultsSource();
             _results.Clear();
             _results.Script = script;
             ShowResults(true);

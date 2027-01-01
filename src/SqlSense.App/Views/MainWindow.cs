@@ -11,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using SqlSense.App.Data;
 using SqlSense.Core.Completion;
 using SqlSense.Core.Connections;
 using SqlSense.Core.Schema;
@@ -195,7 +196,7 @@ namespace SqlSense.App.Views
 
         internal AppState State => _state;
         internal QueryTab Active => (_tabs.SelectedItem as TabItem)?.Content as QueryTab;
-        private IEnumerable<QueryTab> Tabs => _tabs.Items.OfType<TabItem>().Select(t => t.Content).OfType<QueryTab>();
+        internal IEnumerable<QueryTab> Tabs => _tabs.Items.OfType<TabItem>().Select(t => t.Content).OfType<QueryTab>();
 
         /// <summary>Asks before unsaved queries are lost; closing a single tab asks the same.</summary>
         private async void OnClosing(object sender, WindowClosingEventArgs e)
@@ -493,8 +494,7 @@ namespace SqlSense.App.Views
             }
             tab.Changed += Refresh;
             tab.Status += text => _status.Text = text;
-            // Results belong to the connection and database their run started on.
-            tab.OpenScript += text => OpenScript(text, new ScriptOrigin(tab, tab.ResultsConnection, tab.ResultsDatabase));
+            tab.OpenScript += (set, text) => _ = OpenResultScriptAsync(tab, set, text);
             tab.SelectionSummary += text =>
             {
                 if (ReferenceEquals(Active, tab)) _selection.Text = text;
@@ -515,6 +515,30 @@ namespace SqlSense.App.Views
             _ = FillDatabasesAsync(tab);
             Dispatcher.UIThread.Post(() => tab.Editor.Focus(), DispatcherPriority.Background);
             return tab;
+        }
+
+        /// <summary>
+        /// What a script made from a result is for: the connection its rows came from and the database that was in
+        /// when they were read. A result no run produced counts as the query's own, as it is now.
+        /// </summary>
+        internal static ScriptOrigin ResultOrigin(QueryTab tab, ResultSet set) =>
+            set?.Connection != null ? new ScriptOrigin(tab, set.Connection, set.Database) : new ScriptOrigin(tab);
+
+        /// <summary>Opens a script being made from a result of <paramref name="tab"/> once it is written.</summary>
+        private async Task OpenResultScriptAsync(QueryTab tab, ResultSet set, Task<string> text)
+        {
+            // Settled before the wait: by the time the text is there, the query may have run something else,
+            // somewhere else.
+            var origin = ResultOrigin(tab, set);
+            try
+            {
+                OpenScript(await text, origin);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("INSERT script", ex);
+                _status.Text = "INSERT script failed: " + ex.Message;
+            }
         }
 
         /// <summary>Closes a query, as its × does.</summary>
@@ -681,6 +705,7 @@ namespace SqlSense.App.Views
         internal async Task ConnectionsChangedAsync(string savedName)
         {
             FillConnections();
+            var moved = new List<string>();
             foreach (var tab in Tabs)
             {
                 // A changed or removed connection takes effect in the tabs that use it.
@@ -695,6 +720,9 @@ namespace SqlSense.App.Views
                     // Only when the connection itself changed: an untouched one keeps its session (temp tables, SET
                     // options) and the database the tab is in.
                     var database = tab.Database;
+                    // A query with something in it that is on another server from now on: worth a word.
+                    if (tab.Connection != null && tab.Editor.Text.Trim().Length > 0 && !string.Equals(tab.Connection.Server, saved.Server, StringComparison.OrdinalIgnoreCase))
+                        moved.Add($"{tab.Title} is now on {saved.Server}");
                     tab.UseConnection(tab.ConnectionName);
                     tab.UseDatabase(database);
                     _ = FillDatabasesAsync(tab);
@@ -705,6 +733,7 @@ namespace SqlSense.App.Views
             var active = Active;
             if (active != null && active.ConnectionName == null && savedName != null) active.UseConnection(savedName);
             SyncToolbar();
+            if (moved.Count > 0) _status.Text = string.Join("; ", moved) + ": its connection was changed.";
             if (active != null) await FillDatabasesAsync(active);
         }
 
