@@ -84,7 +84,7 @@ namespace SqlSense.App.Views
                 // SQLSENSE_SELFCHECK_MEMORY=1 (or "steps"): where the memory is, in <picture>.mem.txt (see MemoryReport).
                 var memory = Environment.GetEnvironmentVariable("SQLSENSE_SELFCHECK_MEMORY");
                 if (memory == "1" || memory == "steps") File.WriteAllText(path + ".mem.txt", MemoryReport.Build());
-                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} list={list} first={first} accepted={accepted} readyMs={started:0} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
+                report = $"keyring={keyring} formatted={formatted} suggestions={suggestions} list={list} first={first} accepted={accepted} readyMs={started:0} rendering={RenderingMode(Environment.GetEnvironmentVariable("SQLSENSE_RENDERING"))} memoryMb={Environment.WorkingSet / 1048576} folds={tab.Editor.TextArea.TextView.LineTransformers.Count >= 0} copy={ResultsView.CopyText(set, set.Rows, true).Split('\n').Length - 1} sorted={sorted} xlsx={xlsx > 1000} insert={insert} pairs={pairs} objects={window.ObjectsVisible}";
             }
             catch (Exception ex)
             {
@@ -173,6 +173,16 @@ namespace SqlSense.App.Views
                 await Task.Delay(15);
             }
             return true;
+        }
+
+        /// <summary>
+        /// How the window was asked to be drawn, for the report (the memory figure depends on it): what
+        /// SQLSENSE_RENDERING names (software, glx, egl, vulkan or auto, in any case), and "auto" for anything else.
+        /// </summary>
+        internal static string RenderingMode(string text)
+        {
+            var mode = (text ?? "").Trim().ToLowerInvariant();
+            return mode == "software" || mode == "glx" || mode == "egl" || mode == "vulkan" ? mode : "auto";
         }
 
         /// <summary>Digits only, above zero, ten minutes at most; anything else is no wait (0).</summary>
