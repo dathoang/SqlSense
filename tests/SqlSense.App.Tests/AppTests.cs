@@ -60,6 +60,53 @@ namespace SqlSense.App.Tests
             Assert.Equal("SELECT", Labels(editor)[0]);
         }
 
+        /// <summary>An editor with "SEL" typed, and the window it is shown in.</summary>
+        private static (Window Window, SqlEditor Editor) Shown()
+        {
+            var editor = new SqlEditor(AppState.Load(Missing, Missing), _ => null);
+            var window = new Window { Content = editor, Width = 800, Height = 500 };
+            window.Show();
+            editor.Text = "SEL";
+            editor.CaretOffset = 3;
+            return (window, editor);
+        }
+
+        [AvaloniaFact]
+        public async Task The_self_check_waits_for_the_list_and_leaves_it_open()
+        {
+            var (window, editor) = Shown();
+            var (count, first, list) = await SelfCheck.SuggestionsAsync(window, editor, null);
+            Assert.Equal((1, "SELECT", "shown"), (count, first, list));
+            Assert.NotNull(editor.OpenSuggestions);
+        }
+
+        [AvaloniaFact]
+        public async Task The_self_check_tells_a_list_closed_by_a_lost_focus_from_an_empty_one()
+        {
+            // The window stops being the one in front each time the list is open, which closes it (as it should). The
+            // headless platform never says so itself, so its "deactivated" callback (not public) is called here.
+            var (window, editor) = Shown();
+            var platform = window.PlatformImpl;
+            var deactivated = (Action)platform.GetType().GetProperty("Deactivated").GetValue(platform);
+            var stealing = true;
+            void Steal()
+            {
+                if (!stealing) return;
+                if (editor.OpenSuggestions != null) deactivated();
+                Dispatcher.UIThread.Post(Steal, DispatcherPriority.Background);
+            }
+            Dispatcher.UIThread.Post(Steal, DispatcherPriority.Background);
+            var (count, first, list) = await SelfCheck.SuggestionsAsync(window, editor, null);
+            stealing = false;
+            // What the engine offered is still reported: the list was not empty, it was closed.
+            Assert.Equal((1, "SELECT", "lostfocus"), (count, first, list));
+            Assert.Null(editor.OpenSuggestions);
+
+            editor.Text = "zzzz";
+            editor.CaretOffset = 4;
+            Assert.Equal((0, null, "empty"), await SelfCheck.SuggestionsAsync(window, editor, null));
+        }
+
         [AvaloniaFact]
         public void Typing_narrows_the_open_list()
         {
