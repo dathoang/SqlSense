@@ -24,7 +24,7 @@ namespace SqlSense.App.Tests
 
     public class EditorTests
     {
-        private static readonly string Missing = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-no-such-file.json");
+        private static readonly string Missing = TestPaths.Missing;
 
         /// <summary>An editor in a shown window, on the shared test database; the caret is where the | is.</summary>
         private static SqlEditor Editor(string text, bool schema = true)
@@ -136,7 +136,7 @@ namespace SqlSense.App.Tests
 
     public class EditorActionTests
     {
-        private static readonly string Missing = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-no-such-file.json");
+        private static readonly string Missing = TestPaths.Missing;
 
         private static SqlEditor Editor(string text)
         {

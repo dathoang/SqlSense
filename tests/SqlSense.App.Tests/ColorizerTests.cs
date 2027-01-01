@@ -17,7 +17,7 @@ namespace SqlSense.App.Tests
 {
     public class ColorizerTests
     {
-        private static readonly string Missing = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-no-such-file.json");
+        private static readonly string Missing = TestPaths.Missing;
 
         private static SqlEditor Editor(string text, out Window window)
         {

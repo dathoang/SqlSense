@@ -20,6 +20,15 @@ using Xunit;
 
 namespace SqlSense.App.Tests
 {
+    internal static class TestPaths
+    {
+        /// <summary>
+        /// A file that is not there, in a directory of this run that is not there either: state loaded from it has
+        /// no connections, settings or colour rules, whatever other files lie about in the temporary directory.
+        /// </summary>
+        public static readonly string Missing = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-" + Guid.NewGuid().ToString("N"), "no-such-file.json");
+    }
+
     /// <summary>A directory of its own for a test's files, removed afterwards; never the user's.</summary>
     internal sealed class TempFiles : IDisposable
     {
@@ -578,10 +587,11 @@ namespace SqlSense.App.Tests
             // The size a platform reports while maximizing, before it reports the state, is not the ordinary size.
             var small = (new Avalonia.PixelPoint(40, 50), new Avalonia.Size(900, 600));
             var full = (new Avalonia.PixelPoint(0, 0), new Avalonia.Size(1920, 1040));
-            Assert.Equal(small, MainWindow.NormalBounds(new[] { small, full }, false, full.Item2));
-            Assert.Equal(small, MainWindow.NormalBounds(new[] { small }, false, full.Item2));
-            Assert.Null(MainWindow.NormalBounds(new[] { full }, false, full.Item2));
-            Assert.Equal(full, MainWindow.NormalBounds(new[] { small, full }, true, full.Item2));
+            Assert.Equal(small, MainWindow.NormalBounds(new[] { small, full }, WindowState.Maximized, full.Item2));
+            Assert.Equal(small, MainWindow.NormalBounds(new[] { small, full }, WindowState.FullScreen, full.Item2));
+            Assert.Equal(small, MainWindow.NormalBounds(new[] { small }, WindowState.Maximized, full.Item2));
+            Assert.Null(MainWindow.NormalBounds(new[] { full }, WindowState.Maximized, full.Item2));
+            Assert.Equal(full, MainWindow.NormalBounds(new[] { small, full }, WindowState.Normal, full.Item2));
         }
 
         [AvaloniaFact]

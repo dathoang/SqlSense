@@ -354,12 +354,14 @@ namespace SqlSense.App.Views
                 };
                 grid.KeyDown += (s, e) =>
                 {
-                    if (e.Key == Key.C && (e.KeyModifiers & ~KeyModifiers.Shift) == KeyModifiers.Control)
+                    // The platform's own keys (Cmd on macOS); with Shift, Copy takes the headers along.
+                    var plain = e.KeyModifiers & ~KeyModifiers.Shift;
+                    if (Ui.CopyGestures().Any(g => g.Key == e.Key && g.KeyModifiers == plain))
                     {
                         Copy(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
                         e.Handled = true;
                     }
-                    else if (e.Key == Key.A && e.KeyModifiers == KeyModifiers.Control)
+                    else if (Ui.SelectAllGestures().Any(g => g.Matches(e)))
                     {
                         grid.SelectAll();
                         e.Handled = true;
@@ -376,7 +378,7 @@ namespace SqlSense.App.Views
                 menu.Items.Add(new Separator());
                 menu.Items.Add(_viewValue = Item("View value…", () => ViewValue()));
                 var filter = Item("Filter rows…", ShowFilter);
-                filter.InputGesture = new KeyGesture(Key.F, KeyModifiers.Control);
+                filter.InputGesture = new KeyGesture(Key.F, Ui.CommandModifier);
                 menu.Items.Add(filter);
                 menu.Items.Add(new Separator());
                 menu.Items.Add(Item("INSERT script in a new query", OpenInsertScript));
@@ -482,7 +484,7 @@ namespace SqlSense.App.Views
 
             private void OnPanelKey(object sender, KeyEventArgs e)
             {
-                if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control) ShowFilter();
+                if (e.Key == Key.F && e.KeyModifiers == Ui.CommandModifier) ShowFilter();
                 else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && _filterBar.IsVisible) HideFilter();
                 else return;
                 e.Handled = true;
@@ -646,6 +648,7 @@ namespace SqlSense.App.Views
                     var rows = Chosen();
                     var script = _owner.Script;
                     var text = await Task.Run(() => ResultExport.InsertScript(_set, rows, script, _index));
+                    // The window opens it for the query these results belong to, whichever is in front by now.
                     _owner.OpenScript?.Invoke(text);
                 }
                 catch (Exception ex)

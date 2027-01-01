@@ -33,33 +33,10 @@ namespace SqlSense.App.Data
         public static int SheetRows(int rows) => Math.Min(rows, XlsxWriter.MaxRows - 1);
 
         /// <summary>
-        /// Writes a file so that it is either whole or not there: into a temporary file next to it, which takes the
-        /// file's place only once everything is written. An export that fails leaves what was at
-        /// <paramref name="path"/> as it was.
+        /// Writes a file so that it is either whole or not there (<see cref="AtomicFile"/>): an export that fails
+        /// leaves what was at <paramref name="path"/> as it was, and one that replaces a file keeps its permissions.
         /// </summary>
-        public static void WriteFile(string path, Action<Stream> write)
-        {
-            var full = Path.GetFullPath(path);
-            var temp = Path.Combine(Path.GetDirectoryName(full) ?? "", "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
-            try
-            {
-                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
-                    write(file);
-                File.Move(temp, full, overwrite: true);
-            }
-            catch
-            {
-                try
-                {
-                    File.Delete(temp);
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    // The failure that brought us here is the one to report.
-                }
-                throw;
-            }
-        }
+        public static void WriteFile(string path, Action<Stream> write) => AtomicFile.Write(path, write);
 
         /// <summary>Every result of a run in one workbook: a sheet each, "Result 1", "Result 2" …, in that order.</summary>
         public static void SaveXlsx(string path, IReadOnlyList<(ResultSet Set, IReadOnlyList<object[]> Rows)> results)

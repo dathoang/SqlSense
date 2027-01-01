@@ -446,7 +446,7 @@ namespace SqlSense.App.Tests
         [AvaloniaFact]
         public void The_status_bar_shows_the_selection_apart_from_messages()
         {
-            var missing = Path.Combine(Path.GetTempPath(), "sqlsense-app-tests-no-such-file.json");
+            var missing = TestPaths.Missing;
             var window = new MainWindow(AppState.Load(missing, missing), Array.Empty<string>());
             window.Show();
             Dispatcher.UIThread.RunJobs();

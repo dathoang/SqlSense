@@ -293,6 +293,20 @@ namespace SqlSense.App
                 SetColor(server, null, null);
         }
 
+        /// <summary>
+        /// "Same as the server" for a database: its own rule goes, and when a rule naming databases with wildcards
+        /// still paints it, a rule for exactly this database is written before that one, carrying the colour the
+        /// server has now ("none" when it has none), so the choice does what it says.
+        /// </summary>
+        /// <exception cref="IOException" />
+        /// <exception cref="UnauthorizedAccessException" />
+        public void UseServerColor(string server, string database)
+        {
+            SetColor(server, database, null, remove: true);
+            if (Colors.Find(server, database ?? "")?.DatabasePattern == null) return;
+            SetColor(server, database, Colors.Rules.FirstOrDefault(r => r.DatabasePattern == null && r.Matches(server, null))?.Argb);
+        }
+
         /// <summary>The colours file, created with its explanation when there is none, for editing by hand.</summary>
         /// <exception cref="IOException" />
         /// <exception cref="UnauthorizedAccessException" />

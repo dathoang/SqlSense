@@ -114,6 +114,7 @@ namespace SqlSense.App.Views
         /// <summary>The definition of a module in <paramref name="database"/> (null: the tab's own).</summary>
         public Task<string> LoadDefinitionAsync(DbObject obj, string database)
         {
+            if (DefinitionSource != null) return DefinitionSource(obj, database);
             var info = _session.Info;
             database = database ?? _session.Database;
             if (info == null || info.Unsupported != null) return Task.FromResult<string>(null);
@@ -123,6 +124,9 @@ namespace SqlSense.App.Views
                 return connectionString == null ? null : SchemaLoader.LoadDefinition(connectionString, obj.Schema, obj.Name);
             });
         }
+
+        /// <summary>For tests: stands in for the server when a definition is asked for.</summary>
+        internal Func<DbObject, string, Task<string>> DefinitionSource { get; set; }
 
         private void Preload()
         {
@@ -134,8 +138,15 @@ namespace SqlSense.App.Views
 
         public void Load(string path)
         {
+            var text = SqlSense.Data.Connections.TextFile.Read(path, out var encoding);
+            Load(path, text, encoding);
+        }
+
+        /// <summary>Shows a file already read: its text, and the encoding it was in.</summary>
+        public void Load(string path, string text, System.Text.Encoding encoding)
+        {
             // In the file's own encoding, which Save keeps: a script isn't re-encoded by being opened here.
-            var text = SqlSense.Data.Connections.TextFile.Read(path, out _encoding);
+            _encoding = encoding;
             Editor.Text = text;
             _savedText = Editor.Text;
             FilePath = path;
