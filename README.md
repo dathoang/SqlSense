@@ -148,6 +148,9 @@ the desktop keyring (Secret Service: KWallet, GNOME Keyring, KeePassXC), not in 
 deploy/Build-App.sh --install                # tests, Native AOT build in dist/, ~/.local/bin/sqlsense-studio + launcher entry
 ```
 
+A script opened from the file manager or with `sqlsense-studio file.sql` becomes a tab of the window that is already
+open (the one used last, if there are several); started without a file, it opens another window.
+
 Keys: F5 or Ctrl+E run (the selection if there is one), Alt+Break cancel, Ctrl+Space suggestions, Ctrl+Shift+F format,
 Ctrl+N/O/S/W new/open/save/close, Ctrl+R show or hide results, Ctrl+Shift+R reload suggestions. Options go in
 `~/.config/sqlsense/settings.json` under `"sqlSense"` (the names of the user guide) and `"app": { "maxRows": 100000 }`.

@@ -23,7 +23,10 @@ namespace SqlSense.App
                 // already refused a "--screenshot" without a file.
                 var selfCheck = Program.ScreenshotPath(desktop.Args) != null;
                 var state = selfCheck ? AppState.Load(ConnectionStore.DefaultPath, AppState.DefaultSettingsPath) : AppState.Load();
-                desktop.MainWindow = new MainWindow(state, desktop.Args);
+                var window = new MainWindow(state, desktop.Args);
+                desktop.MainWindow = window;
+                // The self-check is no one's window to open files in.
+                if (!selfCheck) window.TakeFilesFromOutside(RunningApp.DefaultDirectory);
             }
             base.OnFrameworkInitializationCompleted();
         }

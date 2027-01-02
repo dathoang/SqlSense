@@ -584,6 +584,37 @@ namespace SqlSense.App.Views
             }
         }
 
+        /// <summary>
+        /// Files opened from the file manager or the command line while this window is open become tabs of it
+        /// (of the window used last, when there are several).
+        /// </summary>
+        internal void TakeFilesFromOutside(string directory)
+        {
+            var closed = false;
+            var running = RunningApp.Listen(directory, files => Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                // Closed in the meantime: the program that asks opens them itself.
+                if (closed) return false;
+                foreach (var file in files) OpenFile(file);
+                BringToFront();
+                return true;
+            }).GetTask());
+            if (running == null) return;
+            Activated += (s, e) => running.Touch();
+            Closed += (s, e) =>
+            {
+                closed = true;
+                running.Dispose();
+            };
+        }
+
+        private void BringToFront()
+        {
+            if (WindowState == WindowState.Minimized) WindowState = ComesBackAs(WindowState, _shownState);
+            Activate();
+            X11Activation.Request(this);
+        }
+
         private static readonly FilePickerFileType SqlFiles = new FilePickerFileType("SQL scripts") { Patterns = new[] { "*.sql" } };
 
         private async Task OpenAsync()

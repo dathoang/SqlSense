@@ -80,7 +80,9 @@ choice, and points the selector guide ↔ guide. Published to https://dathoang.g
   reflection) and export through `Core/Export`; `Views/ObjectBrowser` is a flat, filtered list over the cached
   `DatabaseSchema` (no tree: it must stay virtualized); connection colours are `AppState.ColorFor/SetColor` over
   `Core/Connections/ConnectionColorRules` (file `connection-colors.txt` next to `connections.json`); `RenderingSetting`
-  (`"app": { "rendering" }`, X11 only; `SQLSENSE_RENDERING` wins) is read by `Program` before Avalonia starts; `Views/SelfCheck`
+  (`"app": { "rendering" }`, X11 only; `SQLSENSE_RENDERING` wins) is read by `Program` before Avalonia starts; `RunningApp`
+  hands files named on the command line to the window already open (a socket per process in `$XDG_RUNTIME_DIR/sqlsense`,
+  the one used last first; without files a new window opens; never for the self-check); `Views/SelfCheck`
   (`--screenshot file.png`) exercises a published build and writes a picture and a one-line report: run it after
   changing dependencies, since trimming problems only show in the AOT build. Tests: `tests/SqlSense.App.Tests`
   (Avalonia.Headless, xUnit v3).

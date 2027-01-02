@@ -14,6 +14,8 @@ namespace SqlSense.App
                 Console.Error.WriteLine(usage);
                 return 2;
             }
+            // Files for a window that is already open: they are tabs there, and there is nothing to start here.
+            if (ScreenshotPath(args) == null && RunningApp.Send(RunningApp.DefaultDirectory, Views.MainWindow.FilesToOpen(args), RunningApp.DefaultTimeout)) return 0;
             AppLog.Start();
             // The reserved words cost some 30 ms the first time: not on the first paint.
             System.Threading.Tasks.Task.Run(SqlSense.Core.Language.SqlVocabulary.Warm);
